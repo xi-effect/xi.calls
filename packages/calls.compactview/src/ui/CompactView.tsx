@@ -136,7 +136,14 @@ export const Compact: FC<CompactPropsT> = ({ children, hideOverlay = false }) =>
         COMPACT_MOBILE_CONTENT_GAP_PX;
 
   const container = (
-    <div className={`relative flex h-dvh flex-col bg-transparent`} data-board-chrome-aware="">
+    <div
+      className={
+        hideOverlay
+          ? 'relative flex h-full min-h-0 flex-col bg-transparent'
+          : 'relative flex h-dvh flex-col bg-transparent'
+      }
+      data-board-chrome-aware=""
+    >
       {isMobile ? (
         <>
           {!hideOverlay && (
@@ -228,40 +235,20 @@ const CompactViewInner = ({ children }: CompactViewPropsT) => {
     }
   }, [room, token, navigation, updateChatStore]);
 
-  const contentWrapper = (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="min-h-0 flex-1">{children}</div>
-    </div>
-  );
-
-  if (!room || !token) {
-    return (
-      <>
-        {contentWrapper}
-        <PermissionsDialog />
-      </>
-    );
-  }
-
   const stageLayer =
     screenShareStageIdentity && room && token && isStarted ? (
       <ScreenShareStage key={screenShareStageIdentity} identity={screenShareStageIdentity} />
     ) : null;
 
-  if (mode === 'full') {
-    return (
-      <>
-        {contentWrapper}
-        {stageLayer}
-        <PermissionsDialog />
-      </>
-    );
-  }
+  // Один и тот же Compact на всё время звонка. Смена ветки (нет токена / mode full)
+  // размонтировала доску: Yjs пересоздавался, кадр мигал, а пустой store затирал документ.
+  const inCompact = Boolean(room && token) && mode !== 'full';
 
-  // Всегда один и тот же Compact — при PiP только скрываем оверлей (hideOverlay).
   return (
     <>
-      <Compact hideOverlay={isPiPActive || Boolean(screenShareStageIdentity)}>{children}</Compact>
+      <Compact hideOverlay={!inCompact || isPiPActive || Boolean(screenShareStageIdentity)}>
+        {children}
+      </Compact>
       {stageLayer}
       <PermissionsDialog />
     </>

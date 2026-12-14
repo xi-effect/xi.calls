@@ -10,6 +10,7 @@ export {
   useCallsSession,
   CallsRuntimeConfigProvider,
   useCallsRuntimeConfig,
+  useMaybeCallsRuntimeConfig,
   defaultCallsRuntimeConfig,
 } from './src';
 export type {
@@ -24,5 +25,8 @@ export type {
   CallsLiveKitConfigT,
   CallsNoiseCancellationConfigT,
   CallsRuntimeConfigT,
+  CallShortcutHost,
+  CallCommandHandlers,
+  CallCommandId,
 } from './src';
 export { isOnSharedMaterial, isSharedMaterialPath, navigateToSharedMaterial } from './src';

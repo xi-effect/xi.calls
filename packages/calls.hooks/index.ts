@@ -51,3 +51,11 @@ export {
 export { VoiceEnhancementProcessor } from './src/audio/VoiceEnhancementProcessor';
 export { getVoiceEnhancementAudioContext } from './src/audio/audioContext';
 export { isVoiceEnhancementSupported } from './src/audio/voiceEnhancementSupport';
+export {
+  useCallCommands,
+  useCallShortcutLabel,
+  CallCommandsContextProvider,
+  type CallCommandHandlers,
+  type CallCommandId,
+  type CallShortcutHost,
+} from './src/shortcuts/callCommands';

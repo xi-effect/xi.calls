@@ -12,7 +12,12 @@ import {
 } from '@xipkg/icons';
 import { useMemo, useState } from 'react';
 import { cn } from '@xipkg/utils';
-import { useCannotUseDevice, type DeviceMenuGroupT } from '@xipkg/calls-hooks';
+import {
+  useCallShortcutLabel,
+  useCannotUseDevice,
+  type CallCommandId,
+  type DeviceMenuGroupT,
+} from '@xipkg/calls-hooks';
 import { openPermissionsDialog } from '@xipkg/calls-store';
 import { DeviceHoverMenu } from '../DeviceHoverMenu';
 
@@ -133,6 +138,17 @@ export const TrackToggle = ({
   const handleClick = () => {
     toggle();
   };
+  const shortcutActionId: CallCommandId =
+    source === Track.Source.Camera
+      ? 'camera.toggle'
+      : source === Track.Source.ScreenShare
+        ? 'screenShare.toggle'
+        : 'microphone.toggle';
+  const shortcut = useCallShortcutLabel(shortcutActionId);
+  const showShortcut =
+    source === Track.Source.Microphone ||
+    source === Track.Source.Camera ||
+    source === Track.Source.ScreenShare;
 
   const errorIndicator = permissionBlocked ? (
     <span
@@ -179,6 +195,7 @@ export const TrackToggle = ({
               : undefined,
         }}
         transition={{ duration: 1 }}
+        title={showShortcut && shortcut ? shortcut : undefined}
         data-umami-event="call-toggle-microphone"
         data-umami-event-state={enabled ? 'on' : 'off'}
         {...(props as unknown as any)}
@@ -198,6 +215,7 @@ export const TrackToggle = ({
           permissionBlockedStyles,
           className,
         )}
+        title={showShortcut && shortcut ? shortcut : undefined}
         data-umami-event={
           source === Track.Source.Camera
             ? 'call-toggle-camera'

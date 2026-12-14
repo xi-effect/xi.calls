@@ -1,4 +1,5 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallCommands } from '@xipkg/calls-hooks';
 import { Track } from 'livekit-client';
 import { supportsScreenSharing } from '@livekit/components-core';
 import { useDisconnectButton, useRoomContext, useTrackToggle } from '@livekit/components-react';
@@ -86,6 +87,7 @@ export const MobileCommandSheet = ({
   };
 
   const close = () => onOpenChange(false);
+  const sharedCommands = useCallCommands();
 
   const onHandlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -182,7 +184,8 @@ export const MobileCommandSheet = ({
                 className={rowClassName}
                 onClick={() => {
                   close();
-                  if (screenShareEnabled) stopScreenShare();
+                  if (sharedCommands) void sharedCommands.toggleScreenShare();
+                  else if (screenShareEnabled) stopScreenShare();
                   else void toggleScreenShare(true);
                 }}
               >
@@ -202,7 +205,8 @@ export const MobileCommandSheet = ({
               className={rowClassName}
               onClick={() => {
                 close();
-                toggleChat();
+                if (sharedCommands) sharedCommands.toggleChat();
+                else toggleChat();
               }}
             >
               <Chat className="fill-icon-primary h-6 w-6 shrink-0" />

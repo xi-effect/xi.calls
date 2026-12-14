@@ -10,7 +10,7 @@ import { Button } from '@xipkg/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@xipkg/tooltip';
 import { cn } from '@xipkg/utils';
 import { useCallStore, type CompactViewModeT } from '@xipkg/calls-store';
-import { useClassroomPins, useDeviceMenuGroups } from '@xipkg/calls-hooks';
+import { useClassroomPins, useCallCommands, useDeviceMenuGroups } from '@xipkg/calls-hooks';
 import { useTranslation } from 'react-i18next';
 import { useCompactNavigation } from '../hooks/useCompactNavigation';
 import {
@@ -80,14 +80,21 @@ export function PiPCompactCall({ pipWindow, resizePiPTo }: PiPCompactCallPropsT)
       if (isUserInitiated) saveVideoInputEnabled(enabled);
     },
   });
+  const sharedCommands = useCallCommands();
 
   const handleMicrophoneToggle = useCallback(
-    (enabled: boolean) => microphoneToggle.toggle(enabled),
-    [microphoneToggle],
+    (enabled: boolean) => {
+      if (sharedCommands) return sharedCommands.toggleMicrophone(enabled);
+      return microphoneToggle.toggle(enabled);
+    },
+    [microphoneToggle, sharedCommands],
   );
   const handleCameraToggle = useCallback(
-    (enabled: boolean) => cameraToggle.toggle(enabled),
-    [cameraToggle],
+    (enabled: boolean) => {
+      if (sharedCommands) return sharedCommands.toggleCamera(enabled);
+      return cameraToggle.toggle(enabled);
+    },
+    [cameraToggle, sharedCommands],
   );
 
   const { microphoneGroups, cameraGroups } = useDeviceMenuGroups();

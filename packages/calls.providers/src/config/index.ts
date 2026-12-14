@@ -14,5 +14,8 @@ export type {
   CallsLiveKitConfigT,
   CallsNoiseCancellationConfigT,
   CallsRuntimeConfigT,
+  CallShortcutHost,
+  CallCommandHandlers,
+  CallCommandId,
 } from './runtimeConfig';
 export { defaultCallsRuntimeConfig } from './runtimeConfig';

@@ -10,9 +10,41 @@ export type CallsNoiseCancellationConfigT = {
   allowKrisp: boolean;
 };
 
+export type CallCommandId =
+  | 'microphone.toggle'
+  | 'camera.toggle'
+  | 'screenShare.toggle'
+  | 'hand.toggle'
+  | 'chat.toggle'
+  | 'layout.toggle'
+  | 'leave'
+  | 'microphone.pushToTalk';
+
+export type CallCommandHandlers = {
+  toggleMicrophone: (enabled?: boolean) => void | Promise<unknown>;
+  toggleCamera: (enabled?: boolean) => void | Promise<unknown>;
+  toggleScreenShare: () => void | Promise<unknown>;
+  toggleHand: () => void | Promise<unknown>;
+  toggleChat: () => void;
+  toggleLayout: () => void;
+  leave: () => void;
+  isAvailable: (commandId: CallCommandId) => boolean;
+};
+
+/** Внешний контроллер. Библиотека его не создаёт и не импортирует приложение. */
+export type CallShortcutHost = {
+  instanceId: string;
+  contractVersion: 1;
+  claim(): void;
+  register(handlers: CallCommandHandlers): () => void;
+  label(commandId: CallCommandId): string;
+  subscribe(listener: () => void): () => void;
+};
+
 export type CallsRuntimeConfigT = {
   liveKit: CallsLiveKitConfigT;
   noiseCancellation: CallsNoiseCancellationConfigT;
+  shortcuts?: CallShortcutHost;
 };
 
 export const defaultCallsRuntimeConfig: CallsRuntimeConfigT = {

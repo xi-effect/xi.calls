@@ -4,6 +4,7 @@ export type { CallsProviderDepsT } from './CallsProvider';
 export {
   CallsRuntimeConfigProvider,
   useCallsRuntimeConfig,
+  useMaybeCallsRuntimeConfig,
   defaultCallsRuntimeConfig,
 } from './CallsRuntimeConfigProvider';
 export { LiveKitProvider } from './LiveKitProvider';
@@ -20,5 +21,8 @@ export type {
   CallsLiveKitConfigT,
   CallsNoiseCancellationConfigT,
   CallsRuntimeConfigT,
+  CallShortcutHost,
+  CallCommandHandlers,
+  CallCommandId,
 } from './config';
 export { isOnSharedMaterial, isSharedMaterialPath, navigateToSharedMaterial } from './config';

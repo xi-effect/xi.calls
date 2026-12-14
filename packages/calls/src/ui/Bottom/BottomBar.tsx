@@ -14,7 +14,7 @@ import {
   WhiteBoardButton,
   DevicesBar,
 } from '@xipkg/calls-ui';
-import { useCannotUseDevice, useDeviceMenuGroups } from '@xipkg/calls-hooks';
+import { useCannotUseDevice, useCallCommands, useDeviceMenuGroups } from '@xipkg/calls-hooks';
 import { ChatButton, useChatStore } from '@xipkg/calls-chat';
 import { openPermissionsDialog, useCallStore, useFocusModeStore } from '@xipkg/calls-store';
 import { cn } from '@xipkg/utils';
@@ -69,6 +69,7 @@ export const BottomBar = ({ saveUserChoices = true }: ControlBarProps) => {
   const { microphoneGroups, cameraGroups } = useDeviceMenuGroups();
   const microphoneBlocked = useCannotUseDevice('audioinput');
   const cameraBlocked = useCannotUseDevice('videoinput');
+  const sharedCommands = useCallCommands();
 
   const microphoneToggle = useTrackToggle({
     source: Track.Source.Microphone,
@@ -90,16 +91,24 @@ export const BottomBar = ({ saveUserChoices = true }: ControlBarProps) => {
 
   const handleMicrophoneToggle = useCallback(
     async (enabled: boolean) => {
+      if (sharedCommands) {
+        await sharedCommands.toggleMicrophone(enabled);
+        return;
+      }
       await microphoneToggle.toggle(enabled);
     },
-    [microphoneToggle],
+    [microphoneToggle, sharedCommands],
   );
 
   const handleCameraToggle = useCallback(
     async (enabled: boolean) => {
+      if (sharedCommands) {
+        await sharedCommands.toggleCamera(enabled);
+        return;
+      }
       await cameraToggle.toggle(enabled);
     },
-    [cameraToggle],
+    [cameraToggle, sharedCommands],
   );
 
   const { isChatOpen } = useChatStore();
@@ -160,6 +169,10 @@ export const BottomBar = ({ saveUserChoices = true }: ControlBarProps) => {
   const canUseFocusLayout = hasScreenShare || participantCount > 2;
 
   const toggleLayout = () => {
+    if (sharedCommands) {
+      sharedCommands.toggleLayout();
+      return;
+    }
     const nextType = carouselType === 'grid' && canUseFocusLayout ? preferredFocusLayout : 'grid';
     updateStore('carouselType', nextType);
   };
@@ -198,6 +211,10 @@ export const BottomBar = ({ saveUserChoices = true }: ControlBarProps) => {
             aria-label={t('upBar.backTooltip')}
             data-umami-event="call-back-button"
             onClick={() => {
+              if (sharedCommands) {
+                sharedCommands.leave();
+                return;
+              }
               if (focusMode) setFocusMode(false);
               leaveToClassroom();
             }}

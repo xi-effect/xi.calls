@@ -18,4 +18,7 @@ export const useCallsRuntimeConfig = (): CallsRuntimeConfigT => {
   return ctx;
 };
 
+export const useMaybeCallsRuntimeConfig = (): CallsRuntimeConfigT | null =>
+  useContext(CallsRuntimeConfigContext);
+
 export { defaultCallsRuntimeConfig };
