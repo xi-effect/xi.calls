@@ -123,10 +123,12 @@ export function LessonRecordButton({ className }: { className?: string }) {
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
     >
-      {panelOpen ? (
+      {phase === 'stopping' || panelOpen ? (
         <div className="bg-background-surface border-border-default pointer-events-none absolute bottom-[calc(100%+8px)] left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-2xl border px-3 py-2 text-sm font-medium whitespace-nowrap shadow-lg">
           <span className="size-2.5 shrink-0 rounded-full bg-red-500" aria-hidden />
-          {t('bottomBar.recordingNow')} · {formatClock(elapsed)}
+          {phase === 'stopping'
+            ? t('bottomBar.recordingSaving')
+            : `${t('bottomBar.recordingNow')} · ${formatClock(elapsed)}`}
         </div>
       ) : null}
       {button}

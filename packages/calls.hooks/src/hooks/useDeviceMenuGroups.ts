@@ -1,9 +1,9 @@
+import { usePersistentUserChoices } from './usePersistentUserChoices';
 import { useCallback, useMemo } from 'react';
 import {
   useLocalParticipant,
   useMaybeRoomContext,
   useMediaDeviceSelect,
-  usePersistentUserChoices,
 } from '@livekit/components-react';
 import type { LocalAudioTrack, LocalVideoTrack } from 'livekit-client';
 import { excludeOsDefaultDevices } from '@xipkg/calls-utils';
@@ -56,12 +56,15 @@ export const useDeviceMenuGroups = (): UseDeviceMenuGroupsResult => {
   const audioOutputDeviceId = useUserChoicesStore((state) => state.audioOutputDeviceId);
 
   const { devices: rawAudioDevices, activeDeviceId: activeAudioDeviceId } = useMediaDeviceSelect({
+    requestPermissions: false,
     kind: 'audioinput',
   });
   const { devices: rawVideoDevices, activeDeviceId: activeVideoDeviceId } = useMediaDeviceSelect({
+    requestPermissions: false,
     kind: 'videoinput',
   });
   const { devices: rawOutputDevices, activeDeviceId: activeOutputDeviceId } = useMediaDeviceSelect({
+    requestPermissions: false,
     kind: 'audiooutput',
   });
 
@@ -74,6 +77,7 @@ export const useDeviceMenuGroups = (): UseDeviceMenuGroupsResult => {
 
   const { switchDeviceHandler: selectAudioDeviceHandler, pendingDeviceId: pendingAudioDeviceId } =
     useSwitchDevice({
+      selectInactive: room ? (id) => room.switchActiveDevice('audioinput', id) : undefined,
       track: audioTrack,
       activeDeviceId: activeAudioDeviceId,
       saveDeviceId: saveAudioInputDeviceId,
@@ -83,6 +87,7 @@ export const useDeviceMenuGroups = (): UseDeviceMenuGroupsResult => {
 
   const { switchDeviceHandler: selectVideoDeviceHandler, pendingDeviceId: pendingVideoDeviceId } =
     useSwitchDevice({
+      selectInactive: room ? (id) => room.switchActiveDevice('videoinput', id) : undefined,
       track: videoTrack,
       activeDeviceId: activeVideoDeviceId,
       saveDeviceId: saveVideoInputDeviceId,

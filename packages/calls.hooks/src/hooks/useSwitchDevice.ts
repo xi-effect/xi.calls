@@ -3,6 +3,7 @@ import type { LocalAudioTrack, LocalVideoTrack } from 'livekit-client';
 import { queuedSetDeviceId } from './trackDeviceSwitchQueue';
 
 type UseSwitchDeviceParams = {
+  selectInactive?: (deviceId: string) => Promise<boolean>;
   track?: LocalAudioTrack | LocalVideoTrack;
   /**
    * Сырое значение из `useMediaDeviceSelect` — по нему узнаём, что комната
@@ -57,13 +58,20 @@ type UseSwitchDeviceResult = {
  */
 export const useSwitchDevice = ({
   track,
+  selectInactive,
   activeDeviceId,
   saveDeviceId,
   saveEnabled,
   errorMessage,
 }: UseSwitchDeviceParams): UseSwitchDeviceResult => {
   const [pendingDeviceId, setPendingDeviceId] = useState<string | undefined>(undefined);
-  const requestIdRef = useRef(0);
+  const requestIdRef = useRef<symbol | null>(null);
+  useEffect(() => {
+    setPendingDeviceId(undefined);
+    return () => {
+      requestIdRef.current = null;
+    };
+  }, [track]);
 
   useEffect(() => {
     if (pendingDeviceId && activeDeviceId === pendingDeviceId) {
@@ -73,7 +81,8 @@ export const useSwitchDevice = ({
 
   const switchDeviceHandler = useCallback(
     async (deviceId: string) => {
-      const requestId = ++requestIdRef.current;
+      const requestId = Symbol();
+      requestIdRef.current = requestId;
       try {
         if (track) {
           // Сериализация вызовов на треке — см. trackDeviceSwitchQueue.ts.
@@ -81,7 +90,7 @@ export const useSwitchDevice = ({
           if (!succeeded) {
             throw new Error(`Device did not switch to ${deviceId}`);
           }
-        }
+        } else if (selectInactive && !(await selectInactive(deviceId))) return;
         // Пока ждали, мог прийти более новый выбор — не затираем его
         // результатом устаревшего запроса.
         if (requestId !== requestIdRef.current) return;
@@ -96,7 +105,7 @@ export const useSwitchDevice = ({
         }
       }
     },
-    [track, saveDeviceId, saveEnabled, errorMessage],
+    [track, saveDeviceId, saveEnabled, errorMessage, selectInactive],
   );
 
   return { switchDeviceHandler, pendingDeviceId };

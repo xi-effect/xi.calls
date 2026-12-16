@@ -21,7 +21,7 @@ export const DeviceSelect = ({
   onDeviceChange,
   icon,
   disabled,
-  requestPermissions = true,
+  requestPermissions = false,
 }: DeviceSelectProps) => {
   const { t } = useTranslation('calls');
   const { devices: rawDevices } = useMediaDeviceSelect({

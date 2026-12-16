@@ -13,7 +13,7 @@ import { isSharedMaterialPath, useCallsNavigation } from '@xipkg/calls-providers
 import { restrictToWindowEdges } from '@dnd-kit/modifiers';
 import { CompactCall } from './CompactCall';
 import { Chat, useChatStore } from '@xipkg/calls-chat';
-import { PermissionsDialog } from '@xipkg/calls-ui';
+import { LessonRecordingRecovery, PermissionsDialog } from '@xipkg/calls-ui';
 import { useCallStore } from '@xipkg/calls-store';
 import type { CornerT } from '@xipkg/calls-store';
 import { usePhoneLayout } from '@xipkg/calls-utils';
@@ -251,6 +251,7 @@ const CompactViewInner = ({ children }: CompactViewPropsT) => {
       </Compact>
       {stageLayer}
       <PermissionsDialog />
+      <LessonRecordingRecovery />
     </>
   );
 };

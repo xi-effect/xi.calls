@@ -45,6 +45,7 @@ export type CallsRuntimeConfigT = {
   liveKit: CallsLiveKitConfigT;
   noiseCancellation: CallsNoiseCancellationConfigT;
   shortcuts?: CallShortcutHost;
+  onCallError?: (error: Error, operation: string, state: string) => void;
 };
 
 export const defaultCallsRuntimeConfig: CallsRuntimeConfigT = {

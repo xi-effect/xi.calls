@@ -86,9 +86,15 @@ export const useResolvedActiveDeviceId = (
       return;
     }
     let cancelled = false;
-    track.getDeviceId().then((id) => {
-      if (!cancelled) setTrackDeviceId(id);
-    });
+    setTrackDeviceId(undefined);
+    track.getDeviceId().then(
+      (id) => {
+        if (!cancelled) setTrackDeviceId(id);
+      },
+      () => {
+        if (!cancelled) setTrackDeviceId(undefined);
+      },
+    );
     return () => {
       cancelled = true;
     };
@@ -98,7 +104,11 @@ export const useResolvedActiveDeviceId = (
     // LocalTrack, не меняя его identity, так что одного track недостаточно.
   }, [hasUnambiguousActiveDevice, track, pendingDeviceId]);
 
-  if (pendingDeviceId && pendingDeviceId !== activeDeviceId && pendingDeviceId !== trackDeviceId) {
+  if (
+    isRealDevice(pendingDeviceId) &&
+    pendingDeviceId !== activeDeviceId &&
+    pendingDeviceId !== trackDeviceId
+  ) {
     return pendingDeviceId;
   }
 

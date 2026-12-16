@@ -27,12 +27,18 @@ interface MediaDevicesProps {
 export const MediaDevices = ({ audioTrack, videoTrack, noiseCancellation }: MediaDevicesProps) => {
   const { t } = useTranslation('calls');
   const {
-    userChoices: { audioDeviceId, audioOutputDeviceId, videoDeviceId, blurEnabled, mirrorVideo },
+    userChoices: {
+      audioEnabled,
+      videoEnabled,
+      audioDeviceId,
+      audioOutputDeviceId,
+      videoDeviceId,
+      blurEnabled,
+      mirrorVideo,
+    },
     saveAudioInputDeviceId,
     saveAudioOutputDeviceId,
     saveVideoInputDeviceId,
-    saveAudioInputEnabled,
-    saveVideoInputEnabled,
     saveBlurEnabled,
     saveMirrorVideo,
   } = usePersistentUserChoices();
@@ -69,8 +75,26 @@ export const MediaDevices = ({ audioTrack, videoTrack, noiseCancellation }: Medi
       updateStore('videoDeviceId', videoDeviceId);
 
       // Сохраняем состояние аудио и видео до stop(): он может пометить трек mute.
-      updateStore('audioEnabled', audioTrack ? !audioTrack.isMuted : false);
-      updateStore('videoEnabled', videoTrack ? !videoTrack.isMuted : false);
+      updateStore(
+        'audioEnabled',
+        Boolean(
+          audioEnabled &&
+          microphonePermission !== 'denied' &&
+          audioTrack &&
+          !audioTrack.isMuted &&
+          audioTrack.mediaStreamTrack.readyState === 'live',
+        ),
+      );
+      updateStore(
+        'videoEnabled',
+        Boolean(
+          videoEnabled &&
+          cameraPermission !== 'denied' &&
+          videoTrack &&
+          !videoTrack.isMuted &&
+          videoTrack.mediaStreamTrack.readyState === 'live',
+        ),
+      );
 
       // Превью держит камеру до размонтирования PreJoin, а комната запрашивает
       // её сразу после connect. Отпускаем устройство синхронно, иначе
@@ -117,14 +141,13 @@ export const MediaDevices = ({ audioTrack, videoTrack, noiseCancellation }: Medi
           if (!succeeded) {
             throw new Error(`Device did not switch to ${deviceId}`);
           }
-          saveAudioInputEnabled(!audioTrack.isMuted);
         }
         saveAudioInputDeviceId(deviceId);
       } catch (err) {
         console.error('Failed to switch microphone device', err);
       }
     },
-    [audioTrack, saveAudioInputDeviceId, saveAudioInputEnabled],
+    [audioTrack, saveAudioInputDeviceId],
   );
 
   const handleVideoDeviceChange = useMemo(
@@ -135,14 +158,13 @@ export const MediaDevices = ({ audioTrack, videoTrack, noiseCancellation }: Medi
           if (!succeeded) {
             throw new Error(`Device did not switch to ${deviceId}`);
           }
-          saveVideoInputEnabled(!videoTrack.isMuted);
         }
         saveVideoInputDeviceId(deviceId);
       } catch (err) {
         console.error('Failed to switch camera device', err);
       }
     },
-    [videoTrack, saveVideoInputDeviceId, saveVideoInputEnabled],
+    [videoTrack, saveVideoInputDeviceId],
   );
 
   return (
@@ -156,7 +178,7 @@ export const MediaDevices = ({ audioTrack, videoTrack, noiseCancellation }: Medi
               initialSelection={videoDeviceId}
               kind="videoinput"
               onDeviceSelected={handleVideoDeviceChange}
-              disabled={cameraPermission !== 'granted'}
+              disabled={cameraPermission === 'denied'}
             />
           </div>
           <div className="my-4">
@@ -167,14 +189,13 @@ export const MediaDevices = ({ audioTrack, videoTrack, noiseCancellation }: Medi
                 initialSelection={audioDeviceId}
                 kind="audioinput"
                 onDeviceSelected={handleAudioDeviceChange}
-                disabled={microphonePermission !== 'granted'}
+                disabled={microphonePermission === 'denied'}
               />
               <MediaDeviceMenu
                 key={audioOutputMenuKey}
                 initialSelection={audioOutputDeviceId}
                 kind="audiooutput"
                 onDeviceSelected={(_, id) => saveAudioOutputDeviceId(id)}
-                disabled={microphonePermission !== 'granted'}
               />
             </div>
           </div>

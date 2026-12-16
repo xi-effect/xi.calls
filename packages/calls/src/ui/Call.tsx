@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useCallsNavigation } from '@xipkg/calls-providers';
 import { useInitUserDevices, useVideoSecurity, useVisualViewportHeight } from '@xipkg/calls-hooks';
 import { useCallStore, useFocusModeStore } from '@xipkg/calls-store';
+import { LessonRecordingRecovery } from '@xipkg/calls-ui';
 import { PreJoin } from './PreJoin';
 import { ActiveRoom } from './Room';
 import '@xipkg/calls-ui/video-security.css';
@@ -70,6 +71,7 @@ export const Call = () => {
         } as React.CSSProperties
       }
     >
+      <LessonRecordingRecovery />
       <div className="flex h-full min-h-0 w-full flex-col">
         {isStarted ? (
           <div

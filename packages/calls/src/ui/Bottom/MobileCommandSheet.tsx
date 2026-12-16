@@ -20,7 +20,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@xipkg/sheet';
-import { EmojiGlyph, WhiteboardsModal } from '@xipkg/calls-ui';
+import { EmojiGlyph, takeLessonRecordingOnLeave, WhiteboardsModal } from '@xipkg/calls-ui';
 import { useCallStore } from '@xipkg/calls-store';
 import { useChat } from '@xipkg/calls-chat';
 import { REACTION_OPTIONS, useReactions } from '@xipkg/calls-reactions';
@@ -256,10 +256,18 @@ export const MobileCommandSheet = ({
               className={cn(rowClassName, 'text-text-danger')}
               disabled={buttonProps.disabled}
               onClick={() => {
-                close();
-                buttonProps.onClick?.();
-                updateStore('isStarted', false);
-                updateStore('connect', false);
+                const leave = () => {
+                  close();
+                  buttonProps.onClick?.();
+                  updateStore('isStarted', false);
+                  updateStore('connect', false);
+                };
+                const saving = takeLessonRecordingOnLeave();
+                if (!saving) {
+                  leave();
+                  return;
+                }
+                void saving.finally(leave);
               }}
             >
               <Endcall className="fill-icon-danger h-6 w-6 shrink-0" />

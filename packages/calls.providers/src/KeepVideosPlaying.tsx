@@ -9,7 +9,8 @@ import {
   type Room,
   type TrackPublication,
 } from 'livekit-client';
-import { useCallStore, useUserChoicesStore } from '@xipkg/calls-store';
+import { useCallStore } from '@xipkg/calls-store';
+import { recoverCamera } from './cameraRecovery';
 import { useRoom } from './RoomProvider';
 
 const KEEP_ALIVE_WIDTH_PX = 16;
@@ -82,10 +83,9 @@ const userWantsLocalCamera = (room: Room) => {
   // один раз при входе и не обновляется кнопкой в звонке, поэтому при живом
   // треке доверяем только isMuted, иначе «восстановление» снова включает
   // камеру, которую ученик выключил, или гасит ту, которую только что включил.
-  if (track) return !track.isMuted;
-  if (useCallStore.getState().videoEnabled) return true;
-  if (useUserChoicesStore.getState().videoEnabled) return true;
-  return false;
+  // Сохранённая настройка могла остаться включённой после отказа в PreJoin.
+  // Без активной публикации не запускаем камеру при возврате на вкладку.
+  return track ? !track.isMuted : room.localParticipant.isCameraEnabled;
 };
 
 /**
@@ -162,42 +162,22 @@ const snapshotLocalCamera = (
   return { canvas, ctx, still, sourceVideo: video };
 };
 
-const restoreLocalCamera = async (room: Room, forceRestart: boolean) => {
-  if (!userWantsLocalCamera(room)) return false;
-  if (room.state !== 'connected') return false;
-
-  const participant = room.localParticipant;
-
+const restoreLocalCamera = async (room: Room, forceRestart: boolean, isCurrent: () => boolean) => {
+  const active = () => isCurrent() && room.state === 'connected' && userWantsLocalCamera(room);
   const restart = async () => {
-    if (!userWantsLocalCamera(room)) return;
     const track = getLocalCameraTrack(room);
     if (track && !track.isMuted) {
       const captureDead = isLocalCameraCaptureDead(room);
       if (!captureDead && !forceRestart) return;
       await track.restartTrack();
-      if (track.isUpstreamPaused) {
+      if (active() && getLocalCameraTrack(room) === track && track.isUpstreamPaused) {
         await track.resumeUpstream();
       }
       return;
     }
-    await participant.setCameraEnabled(true);
+    await room.localParticipant.setCameraEnabled(true);
   };
-
-  try {
-    await restart();
-    return true;
-  } catch (error) {
-    console.warn('LiveKit: failed to restore camera after tab became visible', error);
-    try {
-      // Не вызываем setCameraEnabled(false): если повторное включение тоже
-      // падает, камера остаётся выключенной на весь урок, и кнопка её не держит.
-      await restart();
-      return true;
-    } catch (retryError) {
-      console.warn('LiveKit: camera republish after background failed', retryError);
-      return false;
-    }
-  }
+  return recoverCamera(active, restart, () => !isLocalCameraCaptureDead(room));
 };
 
 const restoreRemotePlayback = async (room: Room) => {
@@ -393,13 +373,25 @@ export const KeepVideosPlaying = () => {
       playAllCallVideos();
     };
 
-    const runForegroundRestore = async (forceCameraRestart: boolean) => {
+    let restoringCamera: Promise<boolean> | null = null;
+    const runForegroundRestore = async (forceCameraRestart: boolean, generation: number) => {
+      const isCurrent = () =>
+        generation === restoreGeneration && document.visibilityState !== 'hidden';
       await resumePlayback();
+      if (restoringCamera) await restoringCamera;
+      if (!isCurrent() || restoringCamera) return;
 
       const shouldRestart = forceCameraRestart || cameraFrozen || isLocalCameraCaptureDead(room);
       if (!shouldRestart || !userWantsLocalCamera(room)) return;
 
-      const restored = await restoreLocalCamera(room, forceCameraRestart || cameraFrozen);
+      restoringCamera = restoreLocalCamera(room, forceCameraRestart || cameraFrozen, isCurrent);
+      let restored: boolean;
+      try {
+        restored = await restoringCamera;
+      } finally {
+        restoringCamera = null;
+      }
+      if (!isCurrent()) return;
       // Замороженный кадр снимаем только после удачного захвата, иначе stop()
       // оборвёт единственную опубликованную картинку.
       if (restored) stopFreeze();
@@ -409,6 +401,7 @@ export const KeepVideosPlaying = () => {
     };
 
     const onBackground = () => {
+      restoreGeneration++;
       wasHidden = true;
       clearRestoreTimers();
       bindLocalCameraHold();
@@ -451,7 +444,7 @@ export const KeepVideosPlaying = () => {
         const timer = window.setTimeout(() => {
           if (generation !== restoreGeneration) return;
           if (document.visibilityState === 'hidden') return;
-          void runForegroundRestore(isIOSDevice() && index === 0);
+          void runForegroundRestore(isIOSDevice() && index === 0, generation);
         }, delay);
         restoreTimers.push(timer);
       });
@@ -517,6 +510,7 @@ export const KeepVideosPlaying = () => {
     }
 
     return () => {
+      restoreGeneration++;
       clearRestoreTimers();
       window.clearInterval(holdWhileHidden);
       stopFreeze();

@@ -59,3 +59,4 @@ export {
   type CallCommandId,
   type CallShortcutHost,
 } from './src/shortcuts/callCommands';
+export { usePreviewInput } from './src/hooks/usePreviewInput';

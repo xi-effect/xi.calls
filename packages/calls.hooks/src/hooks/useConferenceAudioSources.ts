@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RoomEvent, Track, type Room } from 'livekit-client';
+import { RoomEvent, Track, TrackEvent, type Room } from 'livekit-client';
 import { useRoom } from '@xipkg/calls-providers';
 
 export type ConferenceAudioSourceT = {
@@ -96,10 +96,40 @@ export function useConferenceAudioSources(): ConferenceAudioSnapshotT {
       RoomEvent.TrackMuted,
       RoomEvent.TrackUnmuted,
     ] as const;
+    const listened = new Set<Track>();
 
-    for (const event of events) room.on(event, bump);
+    const bindProcessorListeners = () => {
+      const next = new Set<Track>();
+      const add = (track?: Track | null) => {
+        if (track) next.add(track);
+      };
+      room.localParticipant.audioTrackPublications.forEach((publication) => add(publication.track));
+      room.remoteParticipants.forEach((participant) => {
+        participant.audioTrackPublications.forEach((publication) => add(publication.track));
+      });
+      for (const track of listened) {
+        if (next.has(track)) continue;
+        track.off(TrackEvent.TrackProcessorUpdate, bump);
+        listened.delete(track);
+      }
+      for (const track of next) {
+        if (listened.has(track)) continue;
+        track.on(TrackEvent.TrackProcessorUpdate, bump);
+        listened.add(track);
+      }
+    };
+
+    const onRoom = () => {
+      bindProcessorListeners();
+      bump();
+    };
+
+    bindProcessorListeners();
+    for (const event of events) room.on(event, onRoom);
     return () => {
-      for (const event of events) room.off(event, bump);
+      for (const event of events) room.off(event, onRoom);
+      for (const track of listened) track.off(TrackEvent.TrackProcessorUpdate, bump);
+      listened.clear();
     };
   }, [room]);
 

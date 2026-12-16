@@ -1,5 +1,14 @@
 {
   "preJoin": {
+    "capture": {
+      "microphone": "Microphone",
+      "access": "Check browser and system permissions.",
+      "missing": "Device unavailable. Connect it or select another device.",
+      "busy": "Could not start the device. Check whether another app is using it.",
+      "failed": "Could not start the device.",
+      "retry": "Retry",
+      "useDefault": "Use default device"
+    },
     "backToClassroom": "Back to classroom",
     "title": "Join the lesson",
     "camera": "Camera",
@@ -57,7 +66,18 @@
     "board": "Board and note",
     "recordLesson": "Record lesson",
     "stopRecording": "Stop recording",
-    "recordingNow": "Recording"
+    "recordingNow": "Recording",
+    "recordingSaving": "Saving recording…",
+    "recordingSaved": "Recording saved",
+    "recordingFailed": "Couldn't start the recording",
+    "recordingInterrupted": "The recording stopped. You can still download what was saved",
+    "recordingTabOnly": "Record the browser tab, not the whole screen",
+    "recordingNoAudio": "Audio didn't connect. The recording will only have video",
+    "recordingEmpty": "The recording is empty",
+    "recordingSaveFailed": "Couldn't save the recording. You can try downloading it again",
+    "recordingReady": "Lesson recording is ready",
+    "downloadRecording": "Download",
+    "discardRecording": "Don't save"
   },
   "upBar": {
     "linkCopied": "Link copied. Send it to your students",

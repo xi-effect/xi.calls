@@ -1,3 +1,4 @@
+import { runMediaCommand } from './mediaCommand';
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { supportsScreenSharing } from '@livekit/components-core';
 import { useConnectionState, useRoomContext, useTrackToggle } from '@livekit/components-react';
@@ -21,7 +22,9 @@ import {
  * Монтируется вместе с комнатой и не зависит от того, какая панель сейчас видна.
  */
 export function CallCommandsProvider({ children }: { children?: React.ReactNode }) {
-  const host = useMaybeCallsRuntimeConfig()?.shortcuts;
+  const runtime = useMaybeCallsRuntimeConfig();
+  const host = runtime?.shortcuts;
+  const onCallError = runtime?.onCallError;
   const connection = useConnectionState();
   const connected = connection === ConnectionState.Connected;
   const room = useRoomContext();
@@ -43,27 +46,40 @@ export function CallCommandsProvider({ children }: { children?: React.ReactNode 
   const setFocusMode = useFocusModeStore((state) => state.setFocusMode);
   const screenShareSupported = supportsScreenSharing();
 
+  const runCommand = useCallback(
+    (operation: string, toggle: () => Promise<boolean | void>) =>
+      runMediaCommand(toggle, (error) => {
+        if (onCallError) onCallError(error, operation, room.state);
+        else console.error('LiveKit', operation, error);
+      }),
+    [onCallError, room],
+  );
+
   const toggleMicrophone = useCallback(
-    (enabled?: boolean) => microphoneToggle.toggle(enabled),
-    [microphoneToggle],
+    (enabled?: boolean) => runCommand('microphone', () => microphoneToggle.toggle(enabled)),
+    [microphoneToggle, runCommand],
   );
   const toggleCamera = useCallback(
-    (enabled?: boolean) => cameraToggle.toggle(enabled),
-    [cameraToggle],
+    (enabled?: boolean) => runCommand('camera', () => cameraToggle.toggle(enabled)),
+    [cameraToggle, runCommand],
   );
-  const toggleScreenShare = useCallback(() => {
-    if (screenShareToggle.enabled) {
-      room.localParticipant.getTrackPublications().forEach((publication) => {
-        if (
-          publication.source === Track.Source.ScreenShare ||
-          publication.source === Track.Source.ScreenShareAudio
-        ) {
-          publication.track?.mediaStreamTrack.stop();
+  const toggleScreenShare = useCallback(
+    () =>
+      runCommand('screen_share', () => {
+        if (screenShareToggle.enabled) {
+          room.localParticipant.getTrackPublications().forEach((publication) => {
+            if (
+              publication.source === Track.Source.ScreenShare ||
+              publication.source === Track.Source.ScreenShareAudio
+            ) {
+              publication.track?.mediaStreamTrack.stop();
+            }
+          });
         }
-      });
-    }
-    return screenShareToggle.toggle(screenShareToggle.enabled ? false : undefined);
-  }, [room.localParticipant, screenShareToggle]);
+        return screenShareToggle.toggle(screenShareToggle.enabled ? false : undefined);
+      }),
+    [room.localParticipant, screenShareToggle, runCommand],
+  );
   const toggleLayout = useCallback(() => {
     updateCall('carouselType', carouselType === 'grid' ? preferredFocusLayout : 'grid');
   }, [carouselType, preferredFocusLayout, updateCall]);

@@ -3,6 +3,7 @@ import { Endcall } from '@xipkg/icons';
 import { useCallStore } from '@xipkg/calls-store';
 import { Button } from '@xipkg/button';
 import { cn } from '@xipkg/utils';
+import { takeLessonRecordingOnLeave } from './lessonRecordingSession';
 
 export const DisconnectButton = ({ className, id }: { className?: string; id?: string }) => {
   const { buttonProps } = useDisconnectButton({});
@@ -10,9 +11,18 @@ export const DisconnectButton = ({ className, id }: { className?: string; id?: s
   const updateStore = useCallStore((state) => state.updateStore);
 
   const handleDisconnect = () => {
-    buttonProps.onClick?.();
-    updateStore('isStarted', false);
-    updateStore('connect', false);
+    const leave = () => {
+      buttonProps.onClick?.();
+      updateStore('isStarted', false);
+      updateStore('connect', false);
+    };
+    // Диалог сохранения открывается в этом клике. Без записи уходим синхронно, как раньше.
+    const saving = takeLessonRecordingOnLeave();
+    if (!saving) {
+      leave();
+      return;
+    }
+    void saving.finally(leave);
   };
 
   return (

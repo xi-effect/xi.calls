@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  LocalAudioTrack,
-  LocalVideoTrack,
-  createLocalAudioTrack,
-  createLocalVideoTrack,
-} from 'livekit-client';
+import { createLocalAudioTrack, createLocalVideoTrack } from 'livekit-client';
 import { Button } from '@xipkg/button';
 import { Checkbox } from '@xipkg/checkbox';
 import { Label } from '@xipkg/label';
@@ -15,6 +10,8 @@ import { supportsBackgroundProcessors } from '@livekit/track-processors';
 import { getBaselineAudioCaptureOptions } from '@xipkg/calls-config';
 import {
   useCannotUseDevice,
+  useWatchPermissions,
+  usePreviewInput,
   useNoiseCancellation,
   usePersistentUserChoices,
   useVideoBlur,
@@ -26,12 +23,18 @@ import { playSpeakerTestTone } from '@xipkg/calls-utils';
 import { useTranslation } from 'react-i18next';
 import { NoiseCancellationSettings } from '../NoiseCancellationSettings';
 import { VoiceEnhancementSettings } from '../VoiceEnhancementSettings';
+import { PreviewInputError } from '../PreviewInputError';
 import { CameraPreview } from './CameraPreview';
 import { DeviceSelect } from './DeviceSelect';
 import { MicLevelMeter } from './MicLevelMeter';
 import { VolumeSlider } from './VolumeSlider';
 
 const CAMERA_RESOLUTION = { width: 1280, height: 720 };
+const createCamera = (deviceId?: ConstrainDOMString) =>
+  createLocalVideoTrack({ deviceId, resolution: CAMERA_RESOLUTION });
+const createMicrophone = (deviceId?: ConstrainDOMString) =>
+  createLocalAudioTrack({ ...getBaselineAudioCaptureOptions(), deviceId });
+
 const MIC_TEST_MS = 4000;
 
 type SoundAndVideoSettingsProps = {
@@ -68,8 +71,11 @@ export const SoundAndVideoSettings = ({ className }: SoundAndVideoSettingsProps)
   const isCameraBlocked = useCannotUseDevice('videoinput');
   const isMicrophoneBlocked = useCannotUseDevice('audioinput');
 
-  const [audioTrack, setAudioTrack] = useState<LocalAudioTrack | undefined>();
-  const [videoTrack, setVideoTrack] = useState<LocalVideoTrack | undefined>();
+  useWatchPermissions();
+  const microphone = usePreviewInput(!isMicrophoneBlocked, audioDeviceId, createMicrophone);
+  const camera = usePreviewInput(!isCameraBlocked, videoDeviceId, createCamera);
+  const audioTrack = microphone.track;
+  const videoTrack = camera.track;
   const [isMicTesting, setIsMicTesting] = useState(false);
   const [isSpeakerTesting, setIsSpeakerTesting] = useState(false);
 
@@ -79,100 +85,6 @@ export const SoundAndVideoSettings = ({ className }: SoundAndVideoSettingsProps)
   useVideoBlur(videoTrack);
   // Громкость mic применяем в PreJoin/ActiveRoom; здесь не трогаем трек —
   // иначе метр «Проверить» читает WebAudio destination и скачет на тишине.
-
-  // Запрашиваем/синхронизируем permissions при открытии панели
-  useEffect(() => {
-    if (typeof navigator.permissions?.query !== 'function') return;
-
-    let cancelled = false;
-
-    const checkPermissions = async () => {
-      try {
-        const [cam, mic] = await Promise.all([
-          navigator.permissions.query({ name: 'camera' as PermissionName }),
-          navigator.permissions.query({ name: 'microphone' as PermissionName }),
-        ]);
-        if (cancelled) return;
-        usePermissionsStore.setState({
-          cameraPermission: cam.state === 'prompt' ? undefined : cam.state,
-          microphonePermission: mic.state === 'prompt' ? undefined : mic.state,
-        });
-      } catch {
-        // Permissions API может не поддерживать camera/microphone — getUserMedia обновит store
-      }
-    };
-
-    void checkPermissions();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Preview audio track — пересоздаём после выдачи разрешения микрофона
-  useEffect(() => {
-    let cancelled = false;
-    let track: LocalAudioTrack | undefined;
-
-    const start = async () => {
-      try {
-        const baselineAudio = getBaselineAudioCaptureOptions();
-        track = await createLocalAudioTrack({
-          ...baselineAudio,
-          deviceId: audioDeviceId ? { exact: audioDeviceId } : undefined,
-        });
-        if (cancelled) {
-          track.stop();
-          return;
-        }
-        setAudioTrack(track);
-      } catch (error) {
-        console.error('Failed to create preview audio track', error);
-        if (!cancelled) setAudioTrack(undefined);
-      }
-    };
-
-    void start();
-
-    return () => {
-      cancelled = true;
-      track?.stop();
-      setAudioTrack(undefined);
-    };
-    // audioDeviceId применяется через setDeviceId; здесь — mount / смена permission
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [microphonePermission]);
-
-  // Preview video track — пересоздаём после выдачи разрешения камеры
-  useEffect(() => {
-    let cancelled = false;
-    let track: LocalVideoTrack | undefined;
-
-    const start = async () => {
-      try {
-        track = await createLocalVideoTrack({
-          deviceId: videoDeviceId ? { exact: videoDeviceId } : undefined,
-          resolution: CAMERA_RESOLUTION,
-        });
-        if (cancelled) {
-          track.stop();
-          return;
-        }
-        setVideoTrack(track);
-      } catch (error) {
-        console.error('Failed to create preview video track', error);
-        if (!cancelled) setVideoTrack(undefined);
-      }
-    };
-
-    void start();
-
-    return () => {
-      cancelled = true;
-      track?.stop();
-      setVideoTrack(undefined);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cameraPermission]);
 
   // saveXInputDeviceId — только после подтверждённого переключения (тот же
   // паттерн, что в PreJoin/MediaDevices.tsx); сериализация вызовов на треке —
@@ -254,6 +166,8 @@ export const SoundAndVideoSettings = ({ className }: SoundAndVideoSettingsProps)
   return (
     <div className={className}>
       <div className="flex flex-col gap-4">
+        <PreviewInputError kind="microphone" input={microphone} />
+        <PreviewInputError kind="camera" input={camera} />
         {/* Звук */}
         <section className="border-border-control rounded-2xl border p-4">
           <h2 className="text-text-primary mb-4 text-base font-semibold">
@@ -319,7 +233,6 @@ export const SoundAndVideoSettings = ({ className }: SoundAndVideoSettingsProps)
                     currentDeviceId={audioOutputDeviceId}
                     onDeviceChange={handleAudioOutputDeviceChange}
                     icon={<SoundTwo className="h-4 w-4" />}
-                    disabled={isMicrophoneBlocked}
                   />
                 </div>
                 <Button

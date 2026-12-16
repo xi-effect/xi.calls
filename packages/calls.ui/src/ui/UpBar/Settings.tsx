@@ -13,11 +13,7 @@ import { Label } from '@xipkg/label';
 import { Toggle } from '@xipkg/toggle';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@xipkg/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@xipkg/tooltip';
-import {
-  useLocalParticipant,
-  usePersistentUserChoices,
-  useTrackToggle,
-} from '@livekit/components-react';
+import { useLocalParticipant, useTrackToggle } from '@livekit/components-react';
 import { useMediaDeviceSelect } from '@livekit/components-react';
 import { Track, LocalAudioTrack, LocalVideoTrack } from 'livekit-client';
 import { supportsBackgroundProcessors } from '@livekit/track-processors';
@@ -29,6 +25,8 @@ import {
 } from '@xipkg/calls-store';
 import { useRoom, useCallsNavigation, useCallsRuntimeConfig } from '@xipkg/calls-providers';
 import {
+  usePersistentUserChoices,
+  useCallCommands,
   useNoiseCancellation,
   useCannotUseDevice,
   useSwitchDevice,
@@ -68,7 +66,10 @@ const DeviceSelector = ({
   // activeDeviceId — реально активное устройство (из useMediaDeviceSelect), а не
   // персистентный выбор пользователя: они могут разойтись (первый вход без
   // сохранённого выбора, устройство недоступно и т.п.).
-  const { devices: rawDevices, activeDeviceId } = useMediaDeviceSelect({ kind });
+  const { devices: rawDevices, activeDeviceId } = useMediaDeviceSelect({
+    requestPermissions: false,
+    kind,
+  });
   const devices = useMemo(() => excludeOsDefaultDevices(rawDevices), [rawDevices]);
   const resolvedDeviceId = useResolvedActiveDeviceId(devices, activeDeviceId, {
     track,
@@ -118,7 +119,9 @@ const DeviceSelector = ({
 export const Settings = ({ children, open, onOpenChange }: SettingsPropsT) => {
   const { t } = useTranslation('calls');
   const { room } = useRoom();
+  const commands = useCallCommands();
   const {
+    onCallError,
     noiseCancellation: { featureEnabled: noiseCancellationFeatureEnabled },
   } = useCallsRuntimeConfig();
   const { microphoneTrack, cameraTrack, isMicrophoneEnabled, isCameraEnabled } =
@@ -128,8 +131,14 @@ export const Settings = ({ children, open, onOpenChange }: SettingsPropsT) => {
   // делает для тех же kind — нужен здесь только activeDeviceId, чтобы
   // useSwitchDevice мог сбросить pendingDeviceId по подтверждению от
   // комнаты (см. useSwitchDevice.ts).
-  const { activeDeviceId: activeAudioDeviceId } = useMediaDeviceSelect({ kind: 'audioinput' });
-  const { activeDeviceId: activeVideoDeviceId } = useMediaDeviceSelect({ kind: 'videoinput' });
+  const { activeDeviceId: activeAudioDeviceId } = useMediaDeviceSelect({
+    requestPermissions: false,
+    kind: 'audioinput',
+  });
+  const { activeDeviceId: activeVideoDeviceId } = useMediaDeviceSelect({
+    requestPermissions: false,
+    kind: 'videoinput',
+  });
   const {
     userChoices: { audioDeviceId, videoDeviceId },
     saveAudioInputDeviceId,
@@ -203,6 +212,7 @@ export const Settings = ({ children, open, onOpenChange }: SettingsPropsT) => {
   // Обработчики смены устройств с применением к трекам
   const { switchDeviceHandler: handleAudioDeviceChange, pendingDeviceId: pendingAudioDeviceId } =
     useSwitchDevice({
+      selectInactive: room ? (id) => room.switchActiveDevice('audioinput', id) : undefined,
       track: audioTrack,
       activeDeviceId: activeAudioDeviceId,
       saveDeviceId: saveAudioInputDeviceId,
@@ -212,6 +222,7 @@ export const Settings = ({ children, open, onOpenChange }: SettingsPropsT) => {
 
   const { switchDeviceHandler: handleVideoDeviceChange, pendingDeviceId: pendingVideoDeviceId } =
     useSwitchDevice({
+      selectInactive: room ? (id) => room.switchActiveDevice('videoinput', id) : undefined,
       track: videoTrack,
       activeDeviceId: activeVideoDeviceId,
       saveDeviceId: saveVideoInputDeviceId,
@@ -238,16 +249,30 @@ export const Settings = ({ children, open, onOpenChange }: SettingsPropsT) => {
   // Обработчики включения/выключения
   const handleMicrophoneToggle = useCallback(
     async (enabled: boolean) => {
-      await microphoneToggle.toggle(enabled);
+      try {
+        if (commands) await commands.toggleMicrophone(enabled);
+        else await microphoneToggle.toggle(enabled);
+      } catch (reason) {
+        const error = reason instanceof Error ? reason : new Error('Failed to toggle microphone');
+        if (onCallError) onCallError(error, 'microphone', room.state);
+        else console.error(error);
+      }
     },
-    [microphoneToggle],
+    [microphoneToggle, commands, room, onCallError],
   );
 
   const handleCameraToggle = useCallback(
     async (enabled: boolean) => {
-      await cameraToggle.toggle(enabled);
+      try {
+        if (commands) await commands.toggleCamera(enabled);
+        else await cameraToggle.toggle(enabled);
+      } catch (reason) {
+        const error = reason instanceof Error ? reason : new Error('Failed to toggle camera');
+        if (onCallError) onCallError(error, 'camera', room.state);
+        else console.error(error);
+      }
     },
-    [cameraToggle],
+    [cameraToggle, commands, room, onCallError],
   );
 
   return (
@@ -354,7 +379,6 @@ export const Settings = ({ children, open, onOpenChange }: SettingsPropsT) => {
               fallbackDeviceId={audioOutputDeviceId}
               onDeviceChange={handleAudioOutputDeviceChange}
               icon={<SoundTwo className="h-4 w-4" />}
-              disabled={!isMicrophoneGranted}
             />
           </div>
 

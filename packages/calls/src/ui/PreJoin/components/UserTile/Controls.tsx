@@ -1,5 +1,5 @@
 import { LocalAudioTrack, LocalVideoTrack, Track } from 'livekit-client';
-import { useCallback, useMemo } from 'react';
+import { useMemo } from 'react';
 
 import { DevicesBar } from '@xipkg/calls-ui';
 import { usePersistentUserChoices } from '@xipkg/calls-hooks';
@@ -16,70 +16,23 @@ export const Controls = ({ audioTrack, videoTrack }: ControlsProps) => {
     saveVideoInputEnabled,
   } = usePersistentUserChoices();
 
-  const handleAudioChange = useCallback(
-    async (enabled: boolean) => {
-      // console.log('Controls: handleAudioChange', {
-      //   enabled,
-      //   audioTrack: !!audioTrack,
-      //   currentMuted: audioTrack?.isMuted,
-      // });
-      saveAudioInputEnabled(enabled);
-      if (audioTrack) {
-        if (enabled) {
-          console.log('Controls: unmuting audio track');
-          await audioTrack.unmute();
-        } else {
-          console.log('Controls: muting audio track');
-          await audioTrack.mute();
-        }
-        console.log('Controls: audio track state after change', { muted: audioTrack.isMuted });
-      } else {
-        console.log('Controls: no audio track available');
-      }
-    },
-    [audioTrack, saveAudioInputEnabled],
-  );
-
-  const handleVideoChange = useCallback(
-    async (enabled: boolean) => {
-      // console.log('Controls: handleVideoChange', {
-      //   enabled,
-      //   videoTrack: !!videoTrack,
-      //   currentMuted: videoTrack?.isMuted,
-      // });
-      saveVideoInputEnabled(enabled);
-      if (videoTrack) {
-        if (enabled) {
-          console.log('Controls: unmuting video track');
-          await videoTrack.unmute();
-        } else {
-          console.log('Controls: muting video track');
-          await videoTrack.mute();
-        }
-        console.log('Controls: video track state after change', { muted: videoTrack.isMuted });
-      } else {
-        console.log('Controls: no video track available');
-      }
-    },
-    [videoTrack, saveVideoInputEnabled],
-  );
-
+  // Владельцем треков остаётся PreJoin. Выключение освобождает устройство.
   const microTrackToggle = useMemo(
     () => ({
       showIcon: true,
       source: Track.Source.Microphone,
-      onChange: handleAudioChange,
+      onChange: saveAudioInputEnabled,
     }),
-    [handleAudioChange],
+    [saveAudioInputEnabled],
   );
 
   const videoTrackToggle = useMemo(
     () => ({
       showIcon: true,
       source: Track.Source.Camera,
-      onChange: handleVideoChange,
+      onChange: saveVideoInputEnabled,
     }),
-    [handleVideoChange],
+    [saveVideoInputEnabled],
   );
 
   return (

@@ -35,7 +35,7 @@ export const MediaDeviceMenu = ({
   const handleError = React.useCallback((e: Error) => {
     console.error('Media device error:', e);
   }, []);
-  const { devices: rawDevices, setActiveMediaDevice } = useMediaDeviceSelect({
+  const { devices: rawDevices } = useMediaDeviceSelect({
     kind,
     room: undefined, // Для PreJoin не нужна комната
     requestPermissions,
@@ -53,9 +53,8 @@ export const MediaDeviceMenu = ({
     return placeholders[kind] || placeholders.default;
   };
 
-  const handleActiveChange = async (deviceId: string) => {
+  const handleActiveChange = (deviceId: string) => {
     onDeviceSelected?.(kind, deviceId);
-    await setActiveMediaDevice(deviceId);
   };
 
   // Radix Select показывает placeholder только для пустого value — если

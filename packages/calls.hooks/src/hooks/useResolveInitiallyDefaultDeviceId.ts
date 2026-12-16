@@ -10,13 +10,19 @@ export const useResolveInitiallyDefaultDeviceId = <
   const isInitiated = useRef(false);
   useEffect(() => {
     if (currentId !== 'default' || !track || isInitiated.current) return;
+    let cancelled = false;
     const resolveDefaultDeviceId = async () => {
       const actualDeviceId = await track.getDeviceId();
-      if (actualDeviceId && actualDeviceId !== 'default') {
+      if (!cancelled && actualDeviceId && actualDeviceId !== 'default') {
         isInitiated.current = true;
         save(actualDeviceId);
       }
     };
-    resolveDefaultDeviceId();
+    void resolveDefaultDeviceId().catch(() => {
+      // При отключении устройства оставляем системный выбор.
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [currentId, track, save]);
 };

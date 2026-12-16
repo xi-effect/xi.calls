@@ -9,6 +9,7 @@ import {
   type RemoteTrackPublication,
   type RoomConnectOptions,
 } from 'livekit-client';
+import { createSubscriptionRetry } from './videoSubscription';
 import { useRoom } from './RoomProvider';
 import { KeepVideosPlaying } from './KeepVideosPlaying';
 import { useCallsNavigation } from './navigation/CallsNavigationProvider';
@@ -44,7 +45,7 @@ type LiveKitProviderPropsT = {
 };
 
 export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
-  const { liveKit } = useCallsRuntimeConfig();
+  const { liveKit, onCallError } = useCallsRuntimeConfig();
   const { serverUrl, serverUrlDev, isDevMode, devToken } = liveKit;
   const { room } = useRoom();
   const navigation = useCallsNavigation();
@@ -305,13 +306,17 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
     [scheduleReconnect, clearPendingDisconnect, finalizeDisconnect, room],
   );
 
-  const handleError = useCallback((error: Error) => {
-    if (error.name === 'NegotiationError' || error.message.includes('negotiation timed out')) {
-      console.warn('LiveKit: negotiation error, SDK will retry:', error);
-      return;
-    }
-    console.error('LiveKit room error:', error);
-  }, []);
+  const handleError = useCallback(
+    (error: Error) => {
+      onCallError?.(error, 'room', room.state);
+      if (error.name === 'NegotiationError' || error.message.includes('negotiation timed out')) {
+        console.warn('LiveKit: negotiation error, SDK will retry:', error);
+        return;
+      }
+      console.error('LiveKit room error:', error);
+    },
+    [room, onCallError],
+  );
 
   useEffect(() => {
     if (!token && callId && navigation.pathnameIncludes('/call/')) {
@@ -335,6 +340,11 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
         publication.source === Track.Source.ScreenShare) &&
       publication.isEnabled;
 
+    const RETRY_DELAY_MS = 2500;
+    let retry = createSubscriptionRetry(RETRY_DELAY_MS);
+    const subscribeOnce = (publication: RemoteTrackPublication) =>
+      isSubscribableVideo(publication) && retry(publication) === 'sent';
+
     const restoreVideoSubscriptions = () => {
       if (room.state !== 'connected') {
         return;
@@ -344,8 +354,7 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
 
       room.remoteParticipants.forEach((participant) => {
         participant.videoTrackPublications.forEach((publication) => {
-          if (isSubscribableVideo(publication) && !publication.isSubscribed) {
-            publication.setSubscribed(true);
+          if (subscribeOnce(publication)) {
             restoredCount++;
           }
         });
@@ -363,9 +372,8 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
     // reconnect/visibilitychange, поэтому демонстрация экрана, включённая
     // посреди уже активного звонка, могла у собеседника не появиться никогда.
     // Подстраховываемся повторными попытками подписки после каждой публикации.
-    const RETRY_DELAY_MS = 2500;
     const pendingTimeouts = new Set<ReturnType<typeof setTimeout>>();
-    const retriedTrackSids = new Set<string>();
+    const retried = new WeakSet<RemoteTrackPublication>();
 
     const scheduleTimeout = (fn: () => void, delay: number) => {
       const timeoutId = setTimeout(() => {
@@ -380,17 +388,36 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
     // проблема не в потерянном setSubscribed, и дальнейшие вызовы только копят
     // renegotiation на живом соединении.
     const scheduleSubscriptionRetry = (publication: RemoteTrackPublication) => {
-      if (retriedTrackSids.has(publication.trackSid)) return;
-      retriedTrackSids.add(publication.trackSid);
+      if (retried.has(publication)) return;
+      retried.add(publication);
 
       scheduleTimeout(() => {
         if (room.state !== 'connected') return;
-        if (!isSubscribableVideo(publication) || publication.isSubscribed) return;
-
-        console.warn(
-          `LiveKit: track ${publication.trackSid} (${publication.source}) is still not subscribed after publish, retrying subscribe once`,
+        const current = Array.from(room.remoteParticipants.values()).some(
+          (participant) =>
+            participant.videoTrackPublications.get(publication.trackSid) === publication,
         );
-        publication.setSubscribed(true);
+        if (!current || !isSubscribableVideo(publication)) return;
+        const outcome = retry(publication);
+        if (outcome === 'sent') {
+          console.warn(
+            `LiveKit: track ${publication.trackSid} (${publication.source}) is still not subscribed after publish, retrying subscribe once`,
+          );
+          return;
+        }
+        if (outcome !== 'wait') return;
+
+        scheduleTimeout(() => {
+          if (room.state !== 'connected') return;
+          const stillCurrent = Array.from(room.remoteParticipants.values()).some(
+            (participant) =>
+              participant.videoTrackPublications.get(publication.trackSid) === publication,
+          );
+          if (!stillCurrent || retry(publication, performance.now(), true) !== 'sent') return;
+          console.warn(
+            `LiveKit: track ${publication.trackSid} (${publication.source}) is still not subscribed after publish, retrying subscribe once`,
+          );
+        }, RETRY_DELAY_MS);
       }, RETRY_DELAY_MS);
     };
 
@@ -422,6 +449,7 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
     };
 
     const handleReconnected = () => {
+      retry = createSubscriptionRetry(RETRY_DELAY_MS);
       clearPendingDisconnect();
       console.log('LiveKit: Reconnected successfully');
       restoreVideoSubscriptions();
@@ -444,7 +472,6 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
       room.off('trackPublished', handleTrackPublished);
       pendingTimeouts.forEach(clearTimeout);
       pendingTimeouts.clear();
-      retriedTrackSids.clear();
       clearPendingDisconnect();
     };
   }, [isStarted, connect, room, clearPendingDisconnect]);

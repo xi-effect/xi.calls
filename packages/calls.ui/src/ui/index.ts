@@ -6,6 +6,8 @@ export {
   DisconnectButton,
   ScreenShareButton,
   LessonRecordButton,
+  LessonRecordingRecovery,
+  takeLessonRecordingOnLeave,
 } from './Bottom';
 export {
   FocusToggle,
