@@ -1,5 +1,7 @@
 import type { RemoteTrackPublication } from 'livekit-client';
 
+export const RETRY_DELAY_MS = 2500;
+
 export type SubscriptionAttempt = 'sent' | 'wait' | 'skip';
 
 // Таймер публикации, возврат на вкладку и восстановление комнаты могут совпасть.
@@ -11,7 +13,13 @@ export function createSubscriptionRetry(delay: number) {
     now = performance.now(),
     force = false,
   ): SubscriptionAttempt => {
-    if (!publication.isEnabled || publication.isSubscribed) return 'skip';
+    if (
+      !publication.isEnabled ||
+      publication.isMuted ||
+      publication.isSubscribed ||
+      publication.permissionStatus === 'not_allowed'
+    )
+      return 'skip';
     const last = lastRequest.get(publication);
     if (!force && last !== undefined && now - last < delay) return 'wait';
     publication.setSubscribed(true);

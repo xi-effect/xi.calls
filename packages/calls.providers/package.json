@@ -1,6 +1,6 @@
 {
   "name": "@xipkg/calls-providers",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "exports": {
     ".": {
@@ -17,9 +17,9 @@
     "build": "tsup"
   },
   "dependencies": {
-    "@xipkg/calls-config": "^0.2.0",
-    "@xipkg/calls-types": "^0.2.0",
-    "@xipkg/calls-store": "^0.2.0"
+    "@xipkg/calls-config": "^0.2.2",
+    "@xipkg/calls-types": "^0.2.2",
+    "@xipkg/calls-store": "^0.2.2"
   },
   "devDependencies": {
     "@tanstack/react-query-devtools": "5.101.4",

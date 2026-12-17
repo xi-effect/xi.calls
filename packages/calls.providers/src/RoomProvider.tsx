@@ -1,9 +1,13 @@
+import { createReconnectMedia } from './reconnect';
+import { createSubscriptionRetry, RETRY_DELAY_MS } from './videoSubscription';
 import { createContext, useContext, ReactNode, useMemo } from 'react';
 import { Room, RoomOptions, ConnectionQuality, Track, VideoPresets } from 'livekit-client';
 import { getBaselineAudioCaptureOptions } from '@xipkg/calls-config';
 
 type RoomContextTypeT = {
   room: Room;
+  reconnectMedia: ReturnType<typeof createReconnectMedia>;
+  subscribeVideo: ReturnType<typeof createSubscriptionRetry>;
 };
 
 const RoomContext = createContext<RoomContextTypeT | null>(null);
@@ -28,10 +32,11 @@ const isMobileDevice = () => {
 export const RoomProvider = ({ children }: RoomProviderProps) => {
   // Создаем комнату только один раз при монтировании компонента
   // с настройками для устойчивого соединения
-  const room = useMemo(() => {
+  const context = useMemo(() => {
     const roomOptions: RoomOptions = {
-      // Не отключаемся при потере фокуса
-      stopLocalTrackOnUnpublish: false,
+      // При окончательном разрыве освобождаем устройства до нового connect.
+      // При republishAllTracks сам SDK явно передаёт stopOnUnpublish=false.
+      stopLocalTrackOnUnpublish: true,
       // AdaptiveStream нельзя включать «чтобы видео жило в фоне»: он глушит
       // удалённый поток, когда <video> не виден или нулевого размера (compact,
       // свёрнутая вкладка). Фон/расфокус и локальную камеру на iPad держит
@@ -63,7 +68,9 @@ export const RoomProvider = ({ children }: RoomProviderProps) => {
       console.log('LiveKit: Attempting to reconnect...');
     });
 
+    let retry = createSubscriptionRetry(RETRY_DELAY_MS);
     newRoom.on('reconnected', () => {
+      retry = createSubscriptionRetry(RETRY_DELAY_MS);
       console.log('LiveKit: Successfully reconnected');
     });
 
@@ -100,8 +107,11 @@ export const RoomProvider = ({ children }: RoomProviderProps) => {
       console.log('LiveKit: Mobile device detected - applying optimizations');
     }
 
-    return newRoom;
+    // Панель, PiP и восстановление комнаты используют одну паузу для одной публикации.
+    const subscribeVideo: RoomContextTypeT['subscribeVideo'] = (...args) =>
+      newRoom.state === 'connected' ? retry(...args) : 'skip';
+    return { room: newRoom, subscribeVideo, reconnectMedia: createReconnectMedia() };
   }, []);
 
-  return <RoomContext.Provider value={{ room }}>{children}</RoomContext.Provider>;
+  return <RoomContext.Provider value={context}>{children}</RoomContext.Provider>;
 };

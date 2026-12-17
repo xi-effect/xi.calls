@@ -11,6 +11,7 @@ import {
   ScreenShareZoom,
   VideoTrack,
 } from '@xipkg/calls-ui';
+import { useRoom } from '@xipkg/calls-providers';
 import { useCallStore } from '@xipkg/calls-store';
 import { Chat } from '@xipkg/calls-chat';
 import { usePiP } from '../providers';
@@ -48,6 +49,7 @@ type ScreenShareStagePropsT = {
 export const ScreenShareStage = ({ identity }: ScreenShareStagePropsT) => {
   const { t } = useTranslation('calls');
   const updateStore = useCallStore((state) => state.updateStore);
+  const { subscribeVideo } = useRoom();
   const closePiP = usePiP()?.closePiP;
   const overlayRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -74,8 +76,8 @@ export const ScreenShareStage = ({ identity }: ScreenShareStagePropsT) => {
 
   useEffect(() => {
     if (!(publication instanceof RemoteTrackPublication) || publication.isSubscribed) return;
-    publication.setSubscribed(true);
-  }, [publication]);
+    subscribeVideo(publication);
+  }, [publication, subscribeVideo]);
 
   useEffect(() => {
     if (hasTrack) return undefined;

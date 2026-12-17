@@ -6,7 +6,7 @@ import { useClassroomPins, useScreenShareCleanup, useSortedTracks } from '@xipkg
 import { useRoom } from '@xipkg/calls-providers';
 
 export const useCompactNavigation = () => {
-  const { room } = useRoom();
+  const { subscribeVideo } = useRoom();
   const [currentParticipantIndex, setCurrentParticipantIndex] = useState(0);
 
   const participants = useTracks(
@@ -28,8 +28,6 @@ export const useCompactNavigation = () => {
   // Не трогаем подписки, пока комната не connected: setSubscribed в момент
   // publish/reconnect на локальном 1.8.x срывает SDP (negotiation timed out).
   useEffect(() => {
-    if (room.state !== 'connected') return;
-
     participants.forEach((trackRef) => {
       const publication = trackRef.publication;
       if (
@@ -38,10 +36,10 @@ export const useCompactNavigation = () => {
         publication.isEnabled &&
         !publication.isSubscribed
       ) {
-        publication.setSubscribed(true);
+        subscribeVideo(publication);
       }
     });
-  }, [participants, room]);
+  }, [participants, subscribeVideo]);
 
   const baseSorted = useSortedTracks(participants, 1);
   const { pins } = useClassroomPins();

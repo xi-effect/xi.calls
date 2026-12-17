@@ -1,15 +1,18 @@
 import { LiveKitRoom, RoomAudioRenderer } from '@livekit/components-react';
 import { useCallStore, useUserChoicesStore } from '@xipkg/calls-store';
 import { getBaselineAudioCaptureOptions } from '@xipkg/calls-config';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import {
-  DisconnectReason,
+  type DisconnectReason,
+  type TrackPublication,
+  type Participant,
   Track,
   VideoPresets,
   type RemoteTrackPublication,
   type RoomConnectOptions,
 } from 'livekit-client';
-import { createSubscriptionRetry } from './videoSubscription';
+import { createReconnect, isTerminalDisconnect, watchLocalMedia } from './reconnect';
+import { RETRY_DELAY_MS } from './videoSubscription';
 import { useRoom } from './RoomProvider';
 import { KeepVideosPlaying } from './KeepVideosPlaying';
 import { useCallsNavigation } from './navigation/CallsNavigationProvider';
@@ -47,7 +50,7 @@ type LiveKitProviderPropsT = {
 export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
   const { liveKit, onCallError } = useCallsRuntimeConfig();
   const { serverUrl, serverUrlDev, isDevMode, devToken } = liveKit;
-  const { room } = useRoom();
+  const { room, subscribeVideo, reconnectMedia } = useRoom();
   const navigation = useCallsNavigation();
   const { clearConferenceUiState } = useCallsSession();
   const { audioEnabled, audioDeviceId, videoEnabled, videoDeviceId, connect, token, updateStore } =
@@ -75,10 +78,24 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
   );
 
   const { isStarted } = useCallStore();
-  const disconnectGraceTimeoutRef = useRef<number | null>(null);
-  const reconnectTimerRef = useRef<number | null>(null);
-  const reconnectInFlightRef = useRef<Promise<boolean> | null>(null);
-  const manualReconnectsRef = useRef(0);
+  const lkToken = (isDevMode ? devToken : token) ?? '';
+  const url = isDevMode ? serverUrlDev : serverUrl;
+  const canConnect = Boolean(lkToken) && Boolean(connect);
+
+  // При ручном connect LiveKitRoom снова применяет пропсы из лобби.
+  // Храним фактический mute только на время звонка, без записи в настройки PreJoin.
+  const media = useSyncExternalStore(
+    reconnectMedia.subscribe,
+    reconnectMedia.getSnapshot,
+    reconnectMedia.getSnapshot,
+  );
+  useEffect(() => {
+    if (!canConnect) {
+      reconnectMedia.reset();
+      return;
+    }
+    return watchLocalMedia(room.localParticipant, reconnectMedia.observe);
+  }, [room, canConnect, reconnectMedia]);
 
   const liveKitConnectOptions = useMemo<RoomConnectOptions>(
     () => ({
@@ -118,23 +135,7 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
     };
   }, [room, audioOutputDeviceId]);
 
-  const clearPendingReconnect = useCallback(() => {
-    if (reconnectTimerRef.current !== null) {
-      window.clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = null;
-    }
-  }, []);
-
-  const clearPendingDisconnect = useCallback(() => {
-    if (disconnectGraceTimeoutRef.current) {
-      clearTimeout(disconnectGraceTimeoutRef.current);
-      disconnectGraceTimeoutRef.current = null;
-    }
-    clearPendingReconnect();
-  }, [clearPendingReconnect]);
-
   const finalizeDisconnect = useCallback(() => {
-    manualReconnectsRef.current = 0;
     updateStore('connect', false);
     updateStore('isStarted', false);
     updateStore('mode', 'full');
@@ -154,9 +155,47 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
     console.log('Disconnected from LiveKit room - all interface states cleared');
   }, [clearConferenceUiState, navigation, updateStore]);
 
+  const finalizeRef = useRef(finalizeDisconnect);
+  finalizeRef.current = finalizeDisconnect;
+  // Токен может обновиться, пока повтор уже стоит в очереди. Новый объект снял бы
+  // этот таймер в cleanup и сам бы его не поставил. Параметры читаем в момент connect.
+  const sessionRef = useRef({ url, lkToken, liveKitConnectOptions });
+  sessionRef.current = { url, lkToken, liveKitConnectOptions };
+  const reconnect = useMemo(
+    () =>
+      createReconnect({
+        canRetry: () => {
+          const { url: activeUrl, lkToken: activeToken } = sessionRef.current;
+          return Boolean(
+            activeUrl &&
+            activeToken &&
+            useCallStore.getState().connect &&
+            room.state === 'disconnected',
+          );
+        },
+        connect: () => {
+          const {
+            url: activeUrl,
+            lkToken: activeToken,
+            liveKitConnectOptions: options,
+          } = sessionRef.current;
+          return room.connect(activeUrl, activeToken, options);
+        },
+        finish: () => finalizeRef.current(),
+        graceMs: () => (document.hidden ? HIDDEN_DISCONNECT_GRACE_MS : DISCONNECT_GRACE_MS),
+        backoffMs: RECONNECT_BACKOFF_MS,
+        maxAttempts: MAX_MANUAL_RECONNECTS,
+      }),
+    [room],
+  );
+
+  useEffect(() => {
+    if (!canConnect) reconnect.reset();
+    return reconnect.reset;
+  }, [reconnect, canConnect]);
+
   const handleConnect = useCallback(() => {
-    clearPendingDisconnect();
-    manualReconnectsRef.current = 0;
+    reconnect.reset();
     updateStore('connect', true);
 
     const { activeClassroom } = useCallStore.getState();
@@ -169,153 +208,35 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
       // сбрасываем UI-состояние предыдущего звонка (в т.ч. чат), чтобы оно не «утекало» в новый.
       clearConferenceUiState();
     }
-  }, [callId, clearConferenceUiState, clearPendingDisconnect, updateStore]);
-
-  /**
-   * `LiveKitRoom` вызывает `room.connect` только при смене своих пропсов, поэтому
-   * после неожиданного разрыва сессия сама не восстанавливается: комната остаётся
-   * disconnected, а `connect` в сторе — true. Раньше при скрытой вкладке мы вообще
-   * выходили из обработчика, и ученик продолжал видеть интерфейс звонка, из которого
-   * его уже выкинуло. Переподключаемся руками и сносим UI, если не получилось.
-   *
-   * Один полёт: повторный вызов ждёт уже идущий `room.connect`. Второй параллельный
-   * connect абортит сигнальный сокет, который ещё в рукопожатии.
-   */
-  const attemptReconnect = useCallback(() => {
-    if (reconnectInFlightRef.current) return reconnectInFlightRef.current;
-
-    const run = (async (): Promise<boolean> => {
-      const url = isDevMode ? serverUrlDev : serverUrl;
-      const activeToken = (isDevMode ? devToken : token) ?? '';
-
-      if (!url || !activeToken) return false;
-      if (!useCallStore.getState().connect) return false;
-      // connecting / reconnecting — это уже попытка SDK. Новый connect её оборвёт.
-      if (room.state !== 'disconnected') return true;
-      if (manualReconnectsRef.current >= MAX_MANUAL_RECONNECTS) {
-        console.warn('LiveKit: manual reconnect budget exhausted');
-        return false;
-      }
-
-      manualReconnectsRef.current += 1;
-
-      try {
-        await room.connect(url, activeToken, liveKitConnectOptions);
-        manualReconnectsRef.current = 0;
-        console.log('LiveKit: manual reconnect succeeded');
-        return true;
-      } catch (error) {
-        console.warn('LiveKit: manual reconnect failed', error);
-        return false;
-      }
-    })();
-
-    reconnectInFlightRef.current = run;
-    void run.finally(() => {
-      if (reconnectInFlightRef.current === run) {
-        reconnectInFlightRef.current = null;
-      }
-    });
-
-    return run;
-  }, [devToken, isDevMode, liveKitConnectOptions, room, serverUrl, serverUrlDev, token]);
-
-  const scheduleReconnect = useCallback(
-    (options?: { ignoreBudget?: boolean }) => {
-      // Не смотрим на in-flight: `Disconnected` приходит синхронно из ещё не
-      // завершившегося `room.connect`. Если ждать его, следующая попытка не
-      // планируется. Сам `attemptReconnect` не откроет второй сокет, пока
-      // комната не `disconnected`.
-      if (reconnectTimerRef.current !== null) return;
-
-      if (options?.ignoreBudget) {
-        manualReconnectsRef.current = 0;
-      }
-      if (manualReconnectsRef.current >= MAX_MANUAL_RECONNECTS) {
-        console.warn('LiveKit: manual reconnect budget exhausted');
-        return;
-      }
-
-      reconnectTimerRef.current = window.setTimeout(() => {
-        reconnectTimerRef.current = null;
-        void attemptReconnect();
-      }, RECONNECT_BACKOFF_MS);
-    },
-    [attemptReconnect],
-  );
-
-  // Эффект подписок живёт всё время звонка. Если держать `scheduleReconnect`
-  // в его зависимостях, новая ссылка на колбэк (сменился token) снимет
-  // уже запланированный повтор в cleanup.
-  const scheduleReconnectRef = useRef(scheduleReconnect);
-  scheduleReconnectRef.current = scheduleReconnect;
+  }, [callId, clearConferenceUiState, reconnect, updateStore]);
 
   const handleDisconnect = useCallback(
     (reason?: DisconnectReason) => {
-      if (
-        room.state === 'reconnecting' ||
-        room.state === 'connecting' ||
-        room.state === 'connected'
-      ) {
-        console.log('LiveKit: disconnect ignored, room is recovering:', room.state, reason);
-        return;
-      }
-
-      clearPendingDisconnect();
-
-      // Пользователь сам нажал «завершить звонок» — `DisconnectButton` синхронно
-      // выставляет `connect=false` ещё до того, как реально придёт событие
-      // отключения комнаты (см. `packages/calls.ui/src/ui/Bottom/DisconnectButton.tsx`).
-      // Реконнект в этом случае SDK не предпринимает, поэтому ждать grace-период
-      // незачем — раньше это давало заметный лаг: интерфейс (в т.ч. CompactCall)
-      // не скрывался и URL не менялся, пока не истекали все 5 секунд таймера.
-      const isIntentionalDisconnect =
-        !useCallStore.getState().connect || reason === DisconnectReason.CLIENT_INITIATED;
-
-      if (isIntentionalDisconnect) {
-        console.log('LiveKit: intentional disconnect, tearing down UI immediately', { reason });
+      if (room.state !== 'disconnected') return;
+      if (!useCallStore.getState().connect || isTerminalDisconnect(reason)) {
+        reconnect.reset();
         finalizeDisconnect();
         return;
       }
-
-      console.warn('LiveKit: disconnected, scheduling UI teardown', { reason, state: room.state });
-
-      scheduleReconnect();
-
-      const graceMs = document.hidden ? HIDDEN_DISCONNECT_GRACE_MS : DISCONNECT_GRACE_MS;
-
-      disconnectGraceTimeoutRef.current = window.setTimeout(() => {
-        disconnectGraceTimeoutRef.current = null;
-
-        // Повтор ещё в очереди (backoff) или уже в `room.connect`. Снимать UI
-        // рано: следующая неудача сама поставит новый grace.
-        if (
-          reconnectTimerRef.current !== null ||
-          reconnectInFlightRef.current ||
-          room.state === 'connected' ||
-          room.state === 'reconnecting' ||
-          room.state === 'connecting'
-        ) {
-          console.log('LiveKit: reconnected during grace period, session preserved');
-          return;
-        }
-
-        finalizeDisconnect();
-      }, graceMs);
+      reconnect.schedule();
     },
-    [scheduleReconnect, clearPendingDisconnect, finalizeDisconnect, room],
+    [room, reconnect, finalizeDisconnect],
   );
 
+  // useLiveKitRoom включает onError в зависимости эффекта room.connect.
+  const reportRef = useRef(onCallError);
+  reportRef.current = onCallError;
   const handleError = useCallback(
-    (error: Error) => {
-      onCallError?.(error, 'room', room.state);
-      if (error.name === 'NegotiationError' || error.message.includes('negotiation timed out')) {
-        console.warn('LiveKit: negotiation error, SDK will retry:', error);
-        return;
+    (reason: unknown) => {
+      const error = reason instanceof Error ? reason : new Error('LiveKit room error');
+      try {
+        reportRef.current?.(error, 'room', room.state);
+      } catch (reportError) {
+        console.warn('LiveKit: failed to report room error', reportError);
       }
-      console.error('LiveKit room error:', error);
+      console.warn('LiveKit room error:', error);
     },
-    [room, onCallError],
+    [room],
   );
 
   useEffect(() => {
@@ -340,10 +261,8 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
         publication.source === Track.Source.ScreenShare) &&
       publication.isEnabled;
 
-    const RETRY_DELAY_MS = 2500;
-    let retry = createSubscriptionRetry(RETRY_DELAY_MS);
     const subscribeOnce = (publication: RemoteTrackPublication) =>
-      isSubscribableVideo(publication) && retry(publication) === 'sent';
+      isSubscribableVideo(publication) && subscribeVideo(publication) === 'sent';
 
     const restoreVideoSubscriptions = () => {
       if (room.state !== 'connected') {
@@ -398,7 +317,7 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
             participant.videoTrackPublications.get(publication.trackSid) === publication,
         );
         if (!current || !isSubscribableVideo(publication)) return;
-        const outcome = retry(publication);
+        const outcome = subscribeVideo(publication);
         if (outcome === 'sent') {
           console.warn(
             `LiveKit: track ${publication.trackSid} (${publication.source}) is still not subscribed after publish, retrying subscribe once`,
@@ -413,7 +332,8 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
             (participant) =>
               participant.videoTrackPublications.get(publication.trackSid) === publication,
           );
-          if (!stillCurrent || retry(publication, performance.now(), true) !== 'sent') return;
+          if (!stillCurrent || subscribeVideo(publication, performance.now(), true) !== 'sent')
+            return;
           console.warn(
             `LiveKit: track ${publication.trackSid} (${publication.source}) is still not subscribed after publish, retrying subscribe once`,
           );
@@ -429,6 +349,14 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
       scheduleSubscriptionRetry(publication);
     };
 
+    const handleUnmuted = (publication: TrackPublication, participant: Participant) => {
+      if (participant.isLocal || publication.kind !== Track.Kind.Video) return;
+      const remote = room.remoteParticipants
+        .get(participant.identity)
+        ?.videoTrackPublications.get(publication.trackSid);
+      if (remote === publication) subscribeOnce(remote);
+    };
+
     const handleVisibilityChange = () => {
       if (document.hidden) return;
 
@@ -438,9 +366,9 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
       }
 
       if (room.state === 'disconnected' && useCallStore.getState().connect) {
-        // Возврат на вкладку — новая попытка, даже если бюджет фоновых ретраев
-        // уже кончился, пока вкладка была скрыта.
-        scheduleReconnectRef.current({ ignoreBudget: true });
+        // Скрытая вкладка могла исчерпать бюджет. Возврат — новая серия попыток,
+        // уже запланированное закрытие звонка при этом отменяется.
+        reconnect.schedule({ fresh: true });
       }
     };
 
@@ -449,8 +377,7 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
     };
 
     const handleReconnected = () => {
-      retry = createSubscriptionRetry(RETRY_DELAY_MS);
-      clearPendingDisconnect();
+      reconnect.reset();
       console.log('LiveKit: Reconnected successfully');
       restoreVideoSubscriptions();
     };
@@ -459,6 +386,7 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
     room.on('reconnecting', handleReconnecting);
     room.on('reconnected', handleReconnected);
     room.on('trackPublished', handleTrackPublished);
+    room.on('trackUnmuted', handleUnmuted);
 
     // Не вызываем restore сразу: на локальном LiveKit 1.8.x лишний setSubscribed
     // в момент publish даёт NegotiationError: negotiation timed out и цикл reconnect.
@@ -470,14 +398,11 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
       room.off('reconnecting', handleReconnecting);
       room.off('reconnected', handleReconnected);
       room.off('trackPublished', handleTrackPublished);
+      room.off('trackUnmuted', handleUnmuted);
       pendingTimeouts.forEach(clearTimeout);
       pendingTimeouts.clear();
-      clearPendingDisconnect();
     };
-  }, [isStarted, connect, room, clearPendingDisconnect]);
-
-  const lkToken = (isDevMode ? devToken : token) ?? '';
-  const canConnect = Boolean(lkToken) && Boolean(connect);
+  }, [isStarted, connect, room, reconnect, subscribeVideo]);
 
   if (!lkToken && isStarted) {
     console.warn('No token available for LiveKit connection');
@@ -487,14 +412,14 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
     <LiveKitRoom
       room={room}
       token={lkToken}
-      serverUrl={isDevMode ? serverUrlDev : serverUrl}
+      serverUrl={url}
       connect={canConnect}
       connectOptions={liveKitConnectOptions}
       onConnected={handleConnect}
       onDisconnected={handleDisconnect}
       onError={handleError}
-      audio={audioEnabled ? audioCaptureOptions : false}
-      video={videoEnabled ? videoCaptureOptions : false}
+      audio={(media.audio ?? audioEnabled) ? audioCaptureOptions : false}
+      video={(media.video ?? videoEnabled) ? videoCaptureOptions : false}
     >
       {/*
        * Единственный рендерер удалённого аудио на весь звонок.

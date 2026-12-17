@@ -2,7 +2,7 @@ import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNod
 import { useCallCommands } from '@xipkg/calls-hooks';
 import { Track } from 'livekit-client';
 import { supportsScreenSharing } from '@livekit/components-core';
-import { useDisconnectButton, useRoomContext, useTrackToggle } from '@livekit/components-react';
+import { useDisconnectButton, useTrackToggle } from '@livekit/components-react';
 import {
   Chat,
   Endcall,
@@ -66,25 +66,12 @@ export const MobileCommandSheet = ({
   const [boardOpen, setBoardOpen] = useState(false);
   const [dragY, setDragY] = useState(0);
   const dragStartY = useRef<number | null>(null);
-  const room = useRoomContext();
 
   const screenShareSupported = supportsScreenSharing();
   const { toggle: toggleScreenShare, enabled: screenShareEnabled } = useTrackToggle({
     source: Track.Source.ScreenShare,
     captureOptions: { audio: true, selfBrowserSurface: 'include' },
   });
-
-  const stopScreenShare = () => {
-    room.localParticipant.getTrackPublications().forEach((publication) => {
-      if (
-        publication.source === Track.Source.ScreenShare ||
-        publication.source === Track.Source.ScreenShareAudio
-      ) {
-        publication.track?.mediaStreamTrack?.stop();
-      }
-    });
-    void toggleScreenShare(false);
-  };
 
   const close = () => onOpenChange(false);
   const sharedCommands = useCallCommands();
@@ -185,8 +172,10 @@ export const MobileCommandSheet = ({
                 onClick={() => {
                   close();
                   if (sharedCommands) void sharedCommands.toggleScreenShare();
-                  else if (screenShareEnabled) stopScreenShare();
-                  else void toggleScreenShare(true);
+                  else
+                    void toggleScreenShare(!screenShareEnabled).catch((error) =>
+                      console.warn('LiveKit: screen share failed', error),
+                    );
                 }}
               >
                 <Screenshare

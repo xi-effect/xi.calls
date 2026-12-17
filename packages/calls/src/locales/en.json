@@ -70,6 +70,7 @@
     "recordingSaving": "Saving recording…",
     "recordingSaved": "Recording saved",
     "recordingFailed": "Couldn't start the recording",
+    "recordingWriteFailed": "The recording could not be completed. You can download any part that was saved",
     "recordingInterrupted": "The recording stopped. You can still download what was saved",
     "recordingTabOnly": "Record the browser tab, not the whole screen",
     "recordingNoAudio": "Audio didn't connect. The recording will only have video",

@@ -65,13 +65,18 @@ class RecordingMixer {
     const Ctx = window.AudioContext;
     if (!Ctx) throw new Error('AudioContext is not available');
     this.context = new Ctx();
-    this.destination = this.context.createMediaStreamDestination();
-    const gain = this.context.createGain();
-    gain.gain.value = 0;
-    gain.connect(this.destination);
-    this.keepAlive = this.context.createConstantSource?.() ?? this.context.createOscillator();
-    this.keepAlive.connect(gain);
-    this.keepAlive.start();
+    try {
+      this.destination = this.context.createMediaStreamDestination();
+      const gain = this.context.createGain();
+      gain.gain.value = 0;
+      gain.connect(this.destination);
+      this.keepAlive = this.context.createConstantSource?.() ?? this.context.createOscillator();
+      this.keepAlive.connect(gain);
+      this.keepAlive.start();
+    } catch (error) {
+      void this.context.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   get isRunning(): boolean {
@@ -84,9 +89,8 @@ class RecordingMixer {
     return track;
   }
 
-  resume(): Promise<void> {
-    if (this.context.state !== 'suspended') return Promise.resolve();
-    return this.context.resume().then(() => undefined);
+  async resume(): Promise<void> {
+    if (this.context.state === 'suspended') await this.context.resume();
   }
 
   sync(sources: ConferenceAudioSourceT[]): void {
@@ -198,34 +202,59 @@ class RecordingSink {
   private closed = false;
   private bytes = 0;
 
+  private readonly writable: FileSystemWritableFileStream | null;
+  private readonly chunks: Blob[] | null;
+  private readonly directory: FileSystemDirectoryHandle | null;
+  private readonly onFailure: () => void;
+  readonly downloadName: string;
+  private failed = false;
+
   constructor(
-    readonly downloadName: string,
-    private readonly writable: FileSystemWritableFileStream | null,
-    private readonly chunks: Blob[] | null,
-    private readonly directory: FileSystemDirectoryHandle | null,
-  ) {}
+    downloadName: string,
+    writable: FileSystemWritableFileStream | null,
+    directory: FileSystemDirectoryHandle | null,
+    onFailure: () => void,
+  ) {
+    this.downloadName = downloadName;
+    this.writable = writable;
+    this.chunks = writable ? null : [];
+    this.directory = directory;
+    this.onFailure = onFailure;
+  }
 
   get size(): number {
     return this.bytes;
   }
 
+  get interrupted(): boolean {
+    return this.failed;
+  }
+
   write(blob: Blob): void {
-    if (this.closed || blob.size <= 0) return;
-    this.bytes += blob.size;
-    this.chain = this.chain
-      .catch(() => undefined)
-      .then(async () => {
+    if (this.closed || this.failed || blob.size <= 0) return;
+    this.chain = this.chain.then(async () => {
+      if (this.failed) return;
+      try {
         if (this.writable) await this.writable.write(blob);
         else this.chunks?.push(blob);
-      });
+        this.bytes += blob.size;
+      } catch (error) {
+        this.failed = true;
+        console.warn('Lesson recording: write failed', error);
+        this.onFailure();
+      }
+    });
   }
 
   async close(): Promise<void> {
     this.closed = true;
-    await this.chain.catch((error: unknown) => {
-      console.warn('Lesson recording: a chunk was not written', error);
-    });
-    if (this.writable) await this.writable.close();
+    await this.chain;
+    try {
+      await this.writable?.close();
+    } catch (error) {
+      this.failed = true;
+      console.warn('Lesson recording: failed to close the file', error);
+    }
   }
 
   async file(): Promise<File | null> {
@@ -383,18 +412,18 @@ function waitForFrames(track: MediaStreamTrack): Promise<void> {
   });
 }
 
-async function openSink(downloadName: string): Promise<RecordingSink> {
+async function openSink(downloadName: string, onFailure: () => void): Promise<RecordingSink> {
   try {
     if (typeof navigator.storage?.getDirectory === 'function') {
       const directory = await navigator.storage.getDirectory();
       const handle = await directory.getFileHandle(downloadName, { create: true });
       const writable = await handle.createWritable();
-      return new RecordingSink(downloadName, writable, null, directory);
+      return new RecordingSink(downloadName, writable, directory, onFailure);
     }
   } catch (error) {
     console.warn('Lesson recording: OPFS is unavailable, keeping the file in memory', error);
   }
-  return new RecordingSink(downloadName, null, [], null);
+  return new RecordingSink(downloadName, null, null, onFailure);
 }
 
 async function readStoredRecordings(
@@ -415,10 +444,8 @@ async function readStoredRecordings(
         continue;
       }
       if (isWriting(name)) continue;
-      if (file.size <= 0) {
-        await directory.removeEntry(name).catch(() => undefined);
-        continue;
-      }
+      // Незакрытая запись другой вкладки тоже может выглядеть пустой.
+      if (file.size <= 0) continue;
       found.push({
         downloadName: name,
         file: null,
@@ -496,13 +523,7 @@ class LessonRecordingSession {
     const pending = this.pending[this.pending.length - 1];
     if (!pending || this.isWriting(pending.downloadName)) return;
     if (!getSavePicker()) {
-      if (pending.file) {
-        this.downloadPending(pending, pending.file);
-        return;
-      }
-      void pending.load().then((file) => {
-        if (file) this.downloadPending(pending, file);
-      });
+      void this.downloadPending(pending);
       return;
     }
     const choice = requestSaveHandle(pending.downloadName);
@@ -557,26 +578,37 @@ class LessonRecordingSession {
   }
 
   private async begin(run: number): Promise<void> {
-    const mixer = new RecordingMixer();
-    const resumePromise = mixer.resume();
-    let stream: MediaStream | null = null;
+    let mixer: RecordingMixer | null = null;
+    const captureState: { stream?: MediaStream; cancelled: boolean } = { cancelled: false };
     let sink: RecordingSink | null = null;
     let recorder: MediaRecorder | null = null;
     let downloadName = '';
     try {
-      const captured = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          frameRate: { ideal: 30 },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
-          displaySurface: 'browser',
-        },
-        audio: false,
-        preferCurrentTab: true,
-        selfBrowserSurface: 'include',
-        monitorTypeSurfaces: 'exclude',
-      } as DisplayMediaStreamOptions);
-      stream = captured;
+      mixer = new RecordingMixer();
+      // Оба вызова должны начаться в пользовательском жесте. Если звук отказал,
+      // закрываем и тот захват, который разрешили уже после завершения запуска.
+      const capture = navigator.mediaDevices
+        .getDisplayMedia({
+          video: {
+            frameRate: { ideal: 30 },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            displaySurface: 'browser',
+          },
+          audio: false,
+          preferCurrentTab: true,
+          selfBrowserSurface: 'include',
+          monitorTypeSurfaces: 'exclude',
+        } as DisplayMediaStreamOptions)
+        .then((value) => {
+          if (captureState.cancelled || run !== this.runId) {
+            value.getTracks().forEach((track) => track.stop());
+            throw new DOMException('Aborted', 'AbortError');
+          }
+          captureState.stream = value;
+          return value;
+        });
+      const [captured] = await Promise.all([capture, mixer.resume()]);
       this.ensureCurrent(run);
       const [video] = captured.getVideoTracks();
       if (!video || video.getSettings().displaySurface === 'monitor') {
@@ -585,15 +617,19 @@ class LessonRecordingSession {
       video.contentHint = 'detail';
       await waitForFrames(video);
       this.ensureCurrent(run);
-      await resumePromise;
       if (mixer.isRunning === false) await mixer.resume();
+      this.ensureCurrent(run);
       mixer.sync(this.latestSources);
       if (!mixer.isRunning) toast.error(text('bottomBar.recordingNoAudio'));
 
       const mimeType = recordingMime();
       downloadName = fileName(extensionForMime(mimeType));
       this.downloadName = downloadName;
-      sink = await openSink(downloadName);
+      sink = await openSink(downloadName, () => {
+        if (this.sink === sink && this.phase === 'recording') {
+          void this.finish({ gesture: false });
+        }
+      });
       this.ensureCurrent(run);
 
       const tracks = [video];
@@ -638,7 +674,8 @@ class LessonRecordingSession {
       this.emit();
       this.publish?.(true, started);
     } catch (error) {
-      if (this.video === stream) {
+      captureState.cancelled = true;
+      if (run === this.runId && this.video === captureState.stream) {
         this.detachEnded?.();
         this.detachEnded = null;
         this.video = null;
@@ -655,8 +692,8 @@ class LessonRecordingSession {
       }
       await sink?.close().catch(() => undefined);
       await sink?.discard().catch(() => undefined);
-      stream?.getTracks().forEach((track) => track.stop());
-      await mixer.close().catch(() => undefined);
+      captureState.stream?.getTracks().forEach((track) => track.stop());
+      await mixer?.close().catch(() => undefined);
       if (run !== this.runId) return;
       if (this.downloadName === downloadName) this.downloadName = '';
       this.phase = 'idle';
@@ -694,9 +731,7 @@ class LessonRecordingSession {
         }
       });
     }
-    await sink?.close().catch((error: unknown) => {
-      console.warn('Lesson recording: failed to close the file', error);
-    });
+    await sink?.close();
     this.video?.getTracks().forEach((track) => track.stop());
     this.video = null;
     this.recorder = null;
@@ -705,37 +740,36 @@ class LessonRecordingSession {
     this.mixer = null;
     await mixer?.close().catch(() => undefined);
 
-    const file = sink && sink.size > 0 ? await sink.file().catch(() => null) : null;
     const result = await choice;
-    if (!sink || !file) {
-      await sink?.discard().catch(() => undefined);
-      this.phase = 'idle';
-      this.startedAt = null;
-      this.downloadName = '';
-      this.emit();
-      if (sink && sink.size <= 0) toast.error(text('bottomBar.recordingEmpty'));
-      else if (sink) toast.error(text('bottomBar.recordingSaveFailed'));
-      return;
-    }
-
-    const pending: PendingRecording = {
-      downloadName,
-      file,
-      load: () => sink.file(),
-      discard: () => sink.discard(),
-    };
-    if (result.kind === 'handle') {
+    if (sink?.interrupted) toast.error(text('bottomBar.recordingWriteFailed'));
+    if (sink && sink.size > 0) {
+      // Ошибка чтения не означает, что записи нет. Оставляем исходник и
+      // повторно открываем файл при следующем нажатии «Скачать».
+      const pending: PendingRecording = {
+        downloadName,
+        file: null,
+        load: () => sink.file(),
+        discard: () => sink.discard(),
+      };
       try {
-        await writeToHandle(file, result.handle);
-        await pending.discard();
-        toast.success(text('bottomBar.recordingSaved'));
+        const file = await pending.load();
+        if (!file?.size) throw new Error('Recording is not readable');
+        pending.file = file;
+        if (result.kind === 'handle' && !sink.interrupted) {
+          await writeToHandle(file, result.handle);
+          await pending.discard();
+          toast.success(text('bottomBar.recordingSaved'));
+        } else {
+          this.addPending(pending);
+        }
       } catch (error) {
-        console.warn('Lesson recording: failed to copy the file', error);
+        console.warn('Lesson recording: failed to read or copy the file', error);
         this.addPending(pending);
         toast.error(text('bottomBar.recordingSaveFailed'));
       }
-    } else {
-      this.addPending(pending);
+    } else if (sink && !sink.interrupted) {
+      await sink.discard();
+      toast.error(text('bottomBar.recordingEmpty'));
     }
 
     this.phase = 'idle';
@@ -744,8 +778,16 @@ class LessonRecordingSession {
     this.emit();
   }
 
-  private downloadPending(pending: PendingRecording, file: File): void {
-    anchorDownload(file, pending.downloadName);
+  private async downloadPending(pending: PendingRecording): Promise<void> {
+    try {
+      const file = pending.file ?? (await pending.load());
+      if (!file?.size) throw new Error('Recording is not readable');
+      anchorDownload(file, pending.downloadName);
+    } catch (error) {
+      console.warn('Lesson recording: failed to download', error);
+      toast.error(text('bottomBar.recordingSaveFailed'));
+      return;
+    }
     this.pending = this.pending.filter((item) => item !== pending);
     this.emit();
     window.setTimeout(() => void pending.discard(), DOWNLOAD_URL_TTL_MS);
@@ -758,10 +800,7 @@ class LessonRecordingSession {
     try {
       const file = pending.file ?? (await pending.load());
       if (!file || file.size <= 0) {
-        await pending.discard();
-        this.pending = this.pending.filter((item) => item !== pending);
-        this.emit();
-        toast.error(text('bottomBar.recordingEmpty'));
+        toast.error(text('bottomBar.recordingSaveFailed'));
         return;
       }
       await writeToHandle(file, result.handle);

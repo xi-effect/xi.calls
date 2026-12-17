@@ -1,3 +1,4 @@
+import { copyPiPStyles } from './copyPiPStyles';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PIP_PANEL_WIDTH_PX } from '../constants';
 
@@ -76,34 +77,6 @@ function applyDocumentTheme(sourceDoc: Document, targetDoc: Document) {
   targetDoc.body.style.background = pageBg;
 }
 
-function copyStylesToWindow(targetWindow: Window) {
-  [...document.styleSheets].forEach((styleSheet) => {
-    try {
-      const cssRules = [...styleSheet.cssRules].map((rule) => rule.cssText).join('');
-      const style = document.createElement('style');
-      style.textContent = cssRules;
-      targetWindow.document.head.appendChild(style);
-    } catch {
-      if (styleSheet.href) {
-        const link = document.createElement('link');
-        link.rel = 'stylesheet';
-        link.type = styleSheet.type || 'text/css';
-        link.media = styleSheet.media.mediaText;
-        link.href = styleSheet.href;
-        targetWindow.document.head.appendChild(link);
-      }
-    }
-  });
-
-  try {
-    document.fonts.forEach((font) => {
-      targetWindow.document.fonts.add(font);
-    });
-  } catch {
-    // ignore
-  }
-}
-
 export function useDocumentPiP({
   width = PIP_PANEL_WIDTH_PX,
   height = 270,
@@ -156,7 +129,7 @@ export function useDocumentPiP({
           height: h,
         });
 
-        copyStylesToWindow(pip);
+        copyPiPStyles(document, pip.document);
         applyDocumentTheme(document, pip.document);
 
         const themeObserver = new MutationObserver(() => {

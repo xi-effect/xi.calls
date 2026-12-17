@@ -29,3 +29,22 @@ test('отложенная попытка проходит сквозь пауз
   assert.equal(request(track, 600, true), 'skip');
   assert.equal(count, 2);
 });
+
+test('не подписывается на заглушённое или недоступное видео, после unmute объединяет запросы панели и комнаты', () => {
+  const request = createSubscriptionRetry(2500);
+  let count = 0;
+  const track = {
+    isEnabled: true,
+    isMuted: true,
+    isSubscribed: false,
+    setSubscribed: () => count++,
+  };
+  assert.equal(request(track, 0), 'skip');
+  track.isMuted = false;
+  track.permissionStatus = 'not_allowed';
+  assert.equal(request(track, 100, true), 'skip');
+  track.permissionStatus = 'allowed';
+  assert.equal(request(track, 200), 'sent');
+  assert.equal(request(track, 201), 'wait');
+  assert.equal(count, 1);
+});

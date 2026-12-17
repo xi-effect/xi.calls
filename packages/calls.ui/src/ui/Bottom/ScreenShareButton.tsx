@@ -1,8 +1,7 @@
 import { Track } from 'livekit-client';
 import { supportsScreenSharing } from '@livekit/components-core';
-import { useRoomContext, useTrackToggle } from '@livekit/components-react';
+import { useTrackToggle } from '@livekit/components-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@xipkg/tooltip';
-import { useCallback } from 'react';
 import { useCallCommands, useCallShortcutLabel } from '@xipkg/calls-hooks';
 import { useTranslation } from 'react-i18next';
 import { TrackToggle } from '../shared';
@@ -10,30 +9,12 @@ import { TrackToggle } from '../shared';
 export const ScreenShareButton = ({ className }: { className?: string }) => {
   const { t } = useTranslation('calls');
   const browserSupportsScreenSharing = supportsScreenSharing();
-  const room = useRoomContext();
 
   const { toggle, enabled } = useTrackToggle({
     source: Track.Source.ScreenShare,
     captureOptions: { audio: true, selfBrowserSurface: 'include' },
   });
 
-  const closeAllScreenShareTracks = useCallback(() => {
-    const pubs = room.localParticipant.getTrackPublications();
-
-    pubs.forEach((pub) => {
-      if (pub.source === Track.Source.ScreenShare || pub.source === Track.Source.ScreenShareAudio) {
-        const mediaStreamTrack = pub.track?.mediaStreamTrack;
-        mediaStreamTrack?.stop();
-      }
-    });
-  }, [room.localParticipant]);
-
-  const toggleScreenShare = useCallback(() => {
-    if (enabled) {
-      closeAllScreenShareTracks();
-    }
-    toggle();
-  }, [closeAllScreenShareTracks, enabled, toggle]);
   const sharedCommands = useCallCommands();
   const shortcut = useCallShortcutLabel('screenShare.toggle');
 
@@ -49,7 +30,10 @@ export const ScreenShareButton = ({ className }: { className?: string }) => {
                 screenShareEnabled={enabled}
                 onChange={() => {
                   if (sharedCommands) void sharedCommands.toggleScreenShare();
-                  else toggleScreenShare();
+                  else
+                    void toggle(!enabled).catch((error) =>
+                      console.warn('LiveKit: screen share failed', error),
+                    );
                 }}
               />
             </div>
