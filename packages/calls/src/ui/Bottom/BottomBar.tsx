@@ -92,7 +92,7 @@ export const BottomBar = ({ saveUserChoices = true }: ControlBarProps) => {
   const handleMicrophoneToggle = useCallback(
     async (enabled: boolean) => {
       if (sharedCommands) {
-        await sharedCommands.toggleMicrophone(enabled);
+        await sharedCommands.toggleMicrophone();
         return;
       }
       await microphoneToggle.toggle(enabled);
@@ -103,7 +103,7 @@ export const BottomBar = ({ saveUserChoices = true }: ControlBarProps) => {
   const handleCameraToggle = useCallback(
     async (enabled: boolean) => {
       if (sharedCommands) {
-        await sharedCommands.toggleCamera(enabled);
+        await sharedCommands.toggleCamera();
         return;
       }
       await cameraToggle.toggle(enabled);
@@ -224,6 +224,7 @@ export const BottomBar = ({ saveUserChoices = true }: ControlBarProps) => {
           <MobileMediaButton
             label={t('bottomBar.microphone')}
             enabled={isMicrophoneEnabled}
+            starting={sharedCommands?.microphoneStarting}
             permissionBlocked={microphoneBlocked}
             audioTrack={audioTrack}
             className={cn(mobileControlClass, 'min-w-0 flex-1')}
@@ -254,6 +255,7 @@ export const BottomBar = ({ saveUserChoices = true }: ControlBarProps) => {
           <MobileMediaButton
             label={t('bottomBar.camera')}
             enabled={isCameraEnabled}
+            starting={sharedCommands?.cameraStarting}
             permissionBlocked={cameraBlocked}
             className={cn(mobileControlClass, 'min-w-0 flex-1')}
             umamiEvent="call-toggle-camera"

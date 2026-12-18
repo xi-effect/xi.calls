@@ -15,6 +15,7 @@ const LONG_PRESS_MS = 500;
 type MobileMediaButtonProps = {
   label: string;
   enabled: boolean;
+  starting?: boolean;
   permissionBlocked: boolean;
   onToggle: () => void;
   onLongPress: () => void;
@@ -28,6 +29,7 @@ type MobileMediaButtonProps = {
 export const MobileMediaButton = ({
   label,
   enabled,
+  starting,
   permissionBlocked,
   onToggle,
   onLongPress,
@@ -92,9 +94,11 @@ export const MobileMediaButton = ({
       variant="none"
       aria-label={label}
       aria-pressed={enabled}
+      aria-busy={starting}
       className={cn(
         'touch-manipulation select-none [-webkit-touch-callout:none]',
         className,
+        starting && 'animate-pulse ring-2 ring-current',
         holding && 'bg-background-page',
         permissionBlocked &&
           'border-border-error bg-status-error-background hover:bg-status-error-background border-2',

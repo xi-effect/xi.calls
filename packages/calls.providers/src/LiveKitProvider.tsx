@@ -1,7 +1,7 @@
 import { LiveKitRoom, RoomAudioRenderer } from '@livekit/components-react';
 import { useCallStore, useUserChoicesStore } from '@xipkg/calls-store';
 import { getBaselineAudioCaptureOptions } from '@xipkg/calls-config';
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   type DisconnectReason,
   type TrackPublication,
@@ -50,7 +50,7 @@ type LiveKitProviderPropsT = {
 export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
   const { liveKit, onCallError } = useCallsRuntimeConfig();
   const { serverUrl, serverUrlDev, isDevMode, devToken } = liveKit;
-  const { room, subscribeVideo, reconnectMedia } = useRoom();
+  const { room, subscribeVideo, reconnectMedia, media } = useRoom();
   const navigation = useCallsNavigation();
   const { clearConferenceUiState } = useCallsSession();
   const { audioEnabled, audioDeviceId, videoEnabled, videoDeviceId, connect, token, updateStore } =
@@ -58,44 +58,23 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
   const callId = navigation.getCallId();
   const speakerVolume = useUserChoicesStore((s) => s.speakerVolume ?? 1);
   const audioOutputDeviceId = useUserChoicesStore((s) => s.audioOutputDeviceId);
-  const audioCaptureOptions = useMemo(
-    () => ({
-      ...getBaselineAudioCaptureOptions(),
-      deviceId: audioDeviceId || undefined,
-    }),
-    [audioDeviceId],
-  );
-  // Та же камера, что в превью. Без deviceId LiveKit берёт системную по
-  // умолчанию: в лобби картинка есть, а публикация в звонке падает.
-  // Разрешение обязано совпасть с videoCaptureDefaults: объект в пропе video
-  // подменяет дефолты комнаты целиком, и без 540p группа снова упирается в канал.
-  const videoCaptureOptions = useMemo(
-    () => ({
-      resolution: VideoPresets.h540.resolution,
-      deviceId: videoDeviceId || undefined,
-    }),
-    [videoDeviceId],
-  );
-
   const { isStarted } = useCallStore();
   const lkToken = (isDevMode ? devToken : token) ?? '';
   const url = isDevMode ? serverUrlDev : serverUrl;
   const canConnect = Boolean(lkToken) && Boolean(connect);
 
-  // При ручном connect LiveKitRoom снова применяет пропсы из лобби.
-  // Храним фактический mute только на время звонка, без записи в настройки PreJoin.
-  const media = useSyncExternalStore(
-    reconnectMedia.subscribe,
-    reconnectMedia.getSnapshot,
-    reconnectMedia.getSnapshot,
-  );
   useEffect(() => {
     if (!canConnect) {
+      media.reset();
       reconnectMedia.reset();
       return;
     }
-    return watchLocalMedia(room.localParticipant, reconnectMedia.observe);
-  }, [room, canConnect, reconnectMedia]);
+    const stop = watchLocalMedia(room.localParticipant, media.observe);
+    return () => {
+      stop();
+      media.reset();
+    };
+  }, [room, canConnect, reconnectMedia, media]);
 
   const liveKitConnectOptions = useMemo<RoomConnectOptions>(
     () => ({
@@ -105,8 +84,14 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
     [],
   );
 
-  // Повторное включение камеры кнопкой идёт через room.options, а не через проп
-  // LiveKitRoom: useTrackToggle вызывает setCameraEnabled без своих options.
+  // Один набор настроек для первого входа, повторной публикации и кнопок.
+  useEffect(() => {
+    room.options.audioCaptureDefaults = {
+      ...getBaselineAudioCaptureOptions(),
+      deviceId: audioDeviceId || undefined,
+    };
+  }, [room, audioDeviceId]);
+
   useEffect(() => {
     room.options.videoCaptureDefaults = {
       ...room.options.videoCaptureDefaults,
@@ -196,7 +181,8 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
 
   const handleConnect = useCallback(() => {
     reconnect.reset();
-    updateStore('connect', true);
+    if (!useCallStore.getState().connect) return;
+    media.start(Boolean(audioEnabled), Boolean(videoEnabled));
 
     const { activeClassroom } = useCallStore.getState();
 
@@ -208,7 +194,7 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
       // сбрасываем UI-состояние предыдущего звонка (в т.ч. чат), чтобы оно не «утекало» в новый.
       clearConferenceUiState();
     }
-  }, [callId, clearConferenceUiState, reconnect, updateStore]);
+  }, [callId, clearConferenceUiState, reconnect, updateStore, media, audioEnabled, videoEnabled]);
 
   const handleDisconnect = useCallback(
     (reason?: DisconnectReason) => {
@@ -234,9 +220,10 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
       } catch (reportError) {
         console.warn('LiveKit: failed to report room error', reportError);
       }
+      reconnect.onError(error);
       console.warn('LiveKit room error:', error);
     },
-    [room],
+    [room, reconnect],
   );
 
   useEffect(() => {
@@ -408,6 +395,8 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
     console.warn('No token available for LiveKit connection');
   }
 
+  // LiveKitRoom запускает захват уже на SignalConnected, до готовности WebRTC.
+  // Публикуем только из handleConnect через общую очередь команд.
   return (
     <LiveKitRoom
       room={room}
@@ -418,8 +407,8 @@ export const LiveKitProvider = ({ children }: LiveKitProviderPropsT) => {
       onConnected={handleConnect}
       onDisconnected={handleDisconnect}
       onError={handleError}
-      audio={(media.audio ?? audioEnabled) ? audioCaptureOptions : false}
-      video={(media.video ?? videoEnabled) ? videoCaptureOptions : false}
+      audio={false}
+      video={false}
     >
       {/*
        * Единственный рендерер удалённого аудио на весь звонок.

@@ -250,7 +250,7 @@ export const Settings = ({ children, open, onOpenChange }: SettingsPropsT) => {
   const handleMicrophoneToggle = useCallback(
     async (enabled: boolean) => {
       try {
-        if (commands) await commands.toggleMicrophone(enabled);
+        if (commands) await commands.toggleMicrophone();
         else await microphoneToggle.toggle(enabled);
       } catch (reason) {
         const error = reason instanceof Error ? reason : new Error('Failed to toggle microphone');
@@ -264,7 +264,7 @@ export const Settings = ({ children, open, onOpenChange }: SettingsPropsT) => {
   const handleCameraToggle = useCallback(
     async (enabled: boolean) => {
       try {
-        if (commands) await commands.toggleCamera(enabled);
+        if (commands) await commands.toggleCamera();
         else await cameraToggle.toggle(enabled);
       } catch (reason) {
         const error = reason instanceof Error ? reason : new Error('Failed to toggle camera');
@@ -293,6 +293,10 @@ export const Settings = ({ children, open, onOpenChange }: SettingsPropsT) => {
               <Label className="text-text-primary font-medium">{t('settings.camera')}</Label>
               <Toggle
                 checked={isCameraEnabled}
+                aria-busy={commands?.cameraStarting}
+                className={
+                  commands?.cameraStarting ? 'animate-pulse ring-2 ring-current' : undefined
+                }
                 onCheckedChange={handleCameraToggle}
                 disabled={!isCameraGranted}
               />
@@ -340,6 +344,10 @@ export const Settings = ({ children, open, onOpenChange }: SettingsPropsT) => {
               <Label className="text-text-primary font-medium">{t('settings.microphone')}</Label>
               <Toggle
                 checked={isMicrophoneEnabled}
+                aria-busy={commands?.microphoneStarting}
+                className={
+                  commands?.microphoneStarting ? 'animate-pulse ring-2 ring-current' : undefined
+                }
                 onCheckedChange={handleMicrophoneToggle}
                 disabled={!isMicrophoneGranted}
               />

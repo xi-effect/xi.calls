@@ -1,11 +1,15 @@
+import { useCallStore } from '@xipkg/calls-store';
+import { useMaybeCallsRuntimeConfig } from './CallsRuntimeConfigProvider';
+import { createRoomMedia } from './mediaCommand';
 import { createReconnectMedia } from './reconnect';
 import { createSubscriptionRetry, RETRY_DELAY_MS } from './videoSubscription';
-import { createContext, useContext, ReactNode, useMemo } from 'react';
+import { createContext, useContext, ReactNode, useMemo, useRef } from 'react';
 import { Room, RoomOptions, ConnectionQuality, Track, VideoPresets } from 'livekit-client';
 import { getBaselineAudioCaptureOptions } from '@xipkg/calls-config';
 
 type RoomContextTypeT = {
   room: Room;
+  media: ReturnType<typeof createRoomMedia>;
   reconnectMedia: ReturnType<typeof createReconnectMedia>;
   subscribeVideo: ReturnType<typeof createSubscriptionRetry>;
 };
@@ -30,6 +34,10 @@ const isMobileDevice = () => {
 };
 
 export const RoomProvider = ({ children }: RoomProviderProps) => {
+  const report = useMaybeCallsRuntimeConfig()?.onCallError;
+  const reportRef = useRef(report);
+  reportRef.current = report;
+
   // Создаем комнату только один раз при монтировании компонента
   // с настройками для устойчивого соединения
   const context = useMemo(() => {
@@ -110,7 +118,21 @@ export const RoomProvider = ({ children }: RoomProviderProps) => {
     // Панель, PiP и восстановление комнаты используют одну паузу для одной публикации.
     const subscribeVideo: RoomContextTypeT['subscribeVideo'] = (...args) =>
       newRoom.state === 'connected' ? retry(...args) : 'skip';
-    return { room: newRoom, subscribeVideo, reconnectMedia: createReconnectMedia() };
+    const reconnectMedia = createReconnectMedia();
+    const media = createRoomMedia(
+      newRoom,
+      reconnectMedia,
+      () => Boolean(useCallStore.getState().connect),
+      (error, operation) => {
+        if (reportRef.current) reportRef.current(error, operation, newRoom.state);
+        else console.error('LiveKit', operation, error);
+      },
+    );
+    newRoom.on('reconnecting', media.interrupt);
+    newRoom.on('signalReconnecting', media.interrupt);
+    newRoom.on('reconnected', media.resume);
+    newRoom.on('disconnected', media.disconnect);
+    return { room: newRoom, subscribeVideo, reconnectMedia, media };
   }, []);
 
   return <RoomContext.Provider value={context}>{children}</RoomContext.Provider>;

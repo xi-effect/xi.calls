@@ -14,6 +14,7 @@ import { useMemo, useState } from 'react';
 import { cn } from '@xipkg/utils';
 import {
   useCallShortcutLabel,
+  useCallCommands,
   useCannotUseDevice,
   type CallCommandId,
   type DeviceMenuGroupT,
@@ -87,6 +88,14 @@ export const TrackToggle = ({
   // Иконка — от реального mute трека, иначе UI может показать «выкл»,
   // пока mediaStreamTrack ещё шлёт звук (рассинхрон isMicrophoneEnabled / isMuted).
   const enabled = track ? !track.isMuted : !!enabledFromProps;
+
+  const commands = useCallCommands();
+  const starting =
+    source === Track.Source.Microphone
+      ? commands?.microphoneStarting
+      : source === Track.Source.Camera
+        ? commands?.cameraStarting
+        : false;
 
   const toggle = () => {
     if (permissionBlocked) {
@@ -162,6 +171,12 @@ export const TrackToggle = ({
   const buttonContent = (
     <>
       {showIcon && icon}
+      {starting && (
+        <span
+          aria-hidden
+          className="absolute inset-0 animate-spin rounded-full border-2 border-current border-t-transparent"
+        />
+      )}
       {errorIndicator}
       {props.children}
     </>
@@ -175,6 +190,7 @@ export const TrackToggle = ({
     source === Track.Source.Microphone ? (
       <motion.button
         type="button"
+        aria-busy={starting}
         onClick={handleClick}
         className={cn(
           'relative flex h-10 w-10 items-center justify-center rounded-xl transition-colors',
@@ -205,6 +221,7 @@ export const TrackToggle = ({
     ) : (
       <button
         type="button"
+        aria-busy={starting}
         onClick={handleClick}
         className={cn(
           'relative flex h-10 w-10 items-center justify-center rounded-xl transition-colors',

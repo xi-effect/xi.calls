@@ -21,6 +21,8 @@ export type CallCommandId =
   | 'microphone.pushToTalk';
 
 export type CallCommandHandlers = {
+  microphoneStarting?: boolean;
+  cameraStarting?: boolean;
   toggleMicrophone: (enabled?: boolean) => void | Promise<unknown>;
   toggleCamera: (enabled?: boolean) => void | Promise<unknown>;
   toggleScreenShare: () => void | Promise<unknown>;

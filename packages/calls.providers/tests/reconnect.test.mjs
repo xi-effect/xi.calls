@@ -167,3 +167,34 @@ test('для повторного входа сохраняет mute и игно
   assert.deepEqual(media, { audio: false, video: true });
   assert.equal(local.eventNames().length, 0);
 });
+
+test('таймаут сигнала без Disconnected запускает повтор, оба сигнала дают только один connect', async (t) => {
+  const { state, retry, advance } = setup(t, async () => {});
+  const error = new Error(
+    'could not establish signal connection: room connection has timed out (signal)',
+  );
+  retry.onError(error);
+  await advance(2000);
+  assert.equal(state.attempts, 1);
+  retry.reset();
+  retry.schedule();
+  retry.onError(error);
+  await advance(2000);
+  assert.equal(state.attempts, 2);
+  retry.reset();
+});
+
+test('не возвращается после выхода, отказа сервера или таймаута отдельного трека', async (t) => {
+  const { state, retry, advance } = setup(t, async () => {});
+  assert.equal(isTerminalDisconnect(DisconnectReason.USER_REJECTED), true);
+  retry.onError(new Error('publication of local track timed out, no response from server'));
+  await advance(2000);
+  state.disconnected = false;
+  retry.onError(new Error('room connection has timed out (signal)'));
+  state.disconnected = true;
+  await advance(2000);
+  retry.onError(new Error('room connection has timed out (signal)'));
+  retry.reset();
+  await advance(2000);
+  assert.equal(state.attempts, 0);
+});

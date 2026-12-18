@@ -10,6 +10,7 @@ import {
   RoomProvider,
   LiveKitProvider,
 } from '@xipkg/calls-providers';
+import { CallCommandsProvider } from '@xipkg/calls';
 import { ModeSyncProvider } from '@xipkg/calls-hooks';
 import { useCallStore, useFeaturesStore } from '@xipkg/calls-store';
 import { useTanstackCallsNavigation } from './useTanstackCallsNavigation';
@@ -75,7 +76,7 @@ export const CallsDemoShell = ({ children }: CallsDemoShellPropsT) => {
                     <CallsDemoInit />
                     <CallsDemoEnvBanner />
                     <DemoFloatingNav />
-                    {children}
+                    <CallCommandsProvider>{children}</CallCommandsProvider>
                     <Toaster position="top-center" richColors />
                   </ModeSyncProvider>
                 </LiveKitProvider>

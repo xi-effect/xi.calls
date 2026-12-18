@@ -84,14 +84,14 @@ export function PiPCompactCall({ pipWindow, resizePiPTo }: PiPCompactCallPropsT)
 
   const handleMicrophoneToggle = useCallback(
     (enabled: boolean) => {
-      if (sharedCommands) return sharedCommands.toggleMicrophone(enabled);
+      if (sharedCommands) return sharedCommands.toggleMicrophone();
       return microphoneToggle.toggle(enabled);
     },
     [microphoneToggle, sharedCommands],
   );
   const handleCameraToggle = useCallback(
     (enabled: boolean) => {
-      if (sharedCommands) return sharedCommands.toggleCamera(enabled);
+      if (sharedCommands) return sharedCommands.toggleCamera();
       return cameraToggle.toggle(enabled);
     },
     [cameraToggle, sharedCommands],

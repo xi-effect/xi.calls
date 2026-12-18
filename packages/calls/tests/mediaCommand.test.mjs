@@ -1,7 +1,7 @@
 import { createReconnectMedia } from '../../calls.providers/src/reconnect.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createMediaToggle, runMediaCommand } from '../src/commands/mediaCommand.ts';
+import { createMediaToggle, runMediaCommand } from '../../calls.providers/src/mediaCommand.ts';
 
 test('выключение и отказ различаются, исходная ошибка доступна вызывающему коду', async () => {
   const events = [];

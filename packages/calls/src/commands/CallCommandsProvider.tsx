@@ -1,8 +1,7 @@
-import { createMediaToggle, runMediaCommand } from './mediaCommand';
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 import { supportsScreenSharing } from '@livekit/components-core';
-import { useConnectionState, useTrackToggle } from '@livekit/components-react';
-import { ConnectionState, Track } from 'livekit-client';
+import { useConnectionState } from '@livekit/components-react';
+import { ConnectionState } from 'livekit-client';
 import {
   CallCommandsContextProvider,
   useCallBackNavigation,
@@ -25,18 +24,11 @@ import {
 export function CallCommandsProvider({ children }: { children?: React.ReactNode }) {
   const runtime = useMaybeCallsRuntimeConfig();
   const host = runtime?.shortcuts;
-  const onCallError = runtime?.onCallError;
   const connection = useConnectionState();
   const connected = connection === ConnectionState.Connected;
-  const { room, reconnectMedia } = useRoom();
+  const { media } = useRoom();
   const microphoneBlocked = useCannotUseDevice('audioinput');
   const cameraBlocked = useCannotUseDevice('videoinput');
-  const microphoneToggle = useTrackToggle({ source: Track.Source.Microphone });
-  const cameraToggle = useTrackToggle({ source: Track.Source.Camera });
-  const screenShareToggle = useTrackToggle({
-    source: Track.Source.ScreenShare,
-    captureOptions: { audio: true, selfBrowserSurface: 'include' },
-  });
   const { toggleHand, isPending: handPending } = useRaisedHands();
   const { toggleChat } = useChat();
   const { leaveToClassroom } = useCallBackNavigation();
@@ -46,60 +38,6 @@ export function CallCommandsProvider({ children }: { children?: React.ReactNode 
   const focusMode = useFocusModeStore((state) => state.focusMode);
   const setFocusMode = useFocusModeStore((state) => state.setFocusMode);
   const screenShareSupported = supportsScreenSharing();
-
-  const runCommand = useCallback(
-    (operation: string, toggle: () => Promise<boolean | void>) =>
-      runMediaCommand(toggle, (error) => {
-        if (onCallError) onCallError(error, operation, room.state);
-        else console.error('LiveKit', operation, error);
-      }),
-    [onCallError, room],
-  );
-
-  const commands = useRef({ runCommand, microphoneToggle, cameraToggle, screenShareToggle });
-  commands.current = { runCommand, microphoneToggle, cameraToggle, screenShareToggle };
-  const media = useMemo(() => {
-    const active = () => room.state === ConnectionState.Connected;
-    const local = room.localParticipant;
-    const microphone = createMediaToggle(
-      active,
-      () => local.isMicrophoneEnabled,
-      (next) =>
-        commands.current.runCommand('microphone', () =>
-          commands.current.microphoneToggle.toggle(next),
-        ),
-      (enabled) => reconnectMedia.command('audio', enabled),
-    );
-    const camera = createMediaToggle(
-      active,
-      () => local.isCameraEnabled,
-      (next) =>
-        commands.current.runCommand('camera', () => commands.current.cameraToggle.toggle(next)),
-      (enabled) => reconnectMedia.command('video', enabled),
-    );
-    const screen = createMediaToggle(
-      active,
-      () => local.isScreenShareEnabled,
-      (next) =>
-        commands.current.runCommand('screen_share', () =>
-          commands.current.screenShareToggle.toggle(next),
-        ),
-    );
-    return { microphone, camera, screen };
-  }, [room, reconnectMedia]);
-
-  useLayoutEffect(() => {
-    const reset = () => {
-      media.microphone.reset();
-      media.camera.reset();
-      media.screen.reset();
-    };
-    room.on('disconnected', reset);
-    return () => {
-      room.off('disconnected', reset);
-      reset();
-    };
-  }, [media, room]);
 
   const toggleMicrophone = media.microphone.toggle;
   const toggleCamera = media.camera.toggle;
@@ -154,8 +92,25 @@ export function CallCommandsProvider({ children }: { children?: React.ReactNode 
   useLayoutEffect(() => {
     if (!host) return;
     host.claim();
-    return host.register(handlers);
-  }, [handlers, host]);
+    return host.register({ ...handlers, toggleMicrophone: media.shortcutMicrophone });
+  }, [handlers, host, media]);
 
-  return <CallCommandsContextProvider value={handlers}>{children}</CallCommandsContextProvider>;
+  useLayoutEffect(() => media.microphone.endHold, [media, host]);
+
+  const microphoneStarting = useSyncExternalStore(
+    media.microphone.subscribe,
+    media.microphone.isStarting,
+    media.microphone.isStarting,
+  );
+  const cameraStarting = useSyncExternalStore(
+    media.camera.subscribe,
+    media.camera.isStarting,
+    media.camera.isStarting,
+  );
+  const controls = useMemo(
+    () => ({ ...handlers, microphoneStarting, cameraStarting }),
+    [handlers, microphoneStarting, cameraStarting],
+  );
+
+  return <CallCommandsContextProvider value={controls}>{children}</CallCommandsContextProvider>;
 }

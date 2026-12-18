@@ -8,6 +8,7 @@ import {
 export function isTerminalDisconnect(reason?: DisconnectReason) {
   return (
     reason === DisconnectReason.CLIENT_INITIATED ||
+    reason === DisconnectReason.USER_REJECTED ||
     reason === DisconnectReason.PARTICIPANT_REMOVED ||
     reason === DisconnectReason.DUPLICATE_IDENTITY ||
     reason === DisconnectReason.ROOM_DELETED ||
@@ -93,7 +94,19 @@ export function createReconnect({
     );
   }
 
-  return { schedule, reset };
+  // LiveKitRoom может сообщить об отказе connect только через onError.
+  // Не запускаем вход заново из-за ошибок устройства или публикации трека.
+  function onError(error: Error) {
+    if (
+      /room connection has timed out|could not establish signal connection: .*timed out/i.test(
+        error.message,
+      )
+    ) {
+      schedule();
+    }
+  }
+
+  return { schedule, reset, onError };
 }
 
 export function watchLocalMedia(
@@ -127,6 +140,7 @@ export function createReconnectMedia() {
   };
   return {
     observe,
+    isMuted: (input: Input) => muted.has(input),
     command(input: Input, enabled: boolean) {
       if (enabled) muted.delete(input);
       else muted.add(input);
