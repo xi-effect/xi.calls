@@ -30,3 +30,4 @@ export type {
   CallCommandId,
 } from './src';
 export { isOnSharedMaterial, isSharedMaterialPath, navigateToSharedMaterial } from './src';
+export { screenShareFailure } from './src/mediaCommand';

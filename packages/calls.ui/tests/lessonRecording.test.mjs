@@ -245,3 +245,47 @@ test('если запись на диск отклонена во время о�
   assert.equal(snapshot().phase, 'idle');
   assert.ok(snapshot().pendingName);
 });
+
+test('после inactive ждём последний фрагмент и открываем диалог от имени окна', async (t) => {
+  const v = setup(t);
+  const picker = window.showSaveFilePicker;
+  window.showSaveFilePicker = function (options) {
+    assert.equal(this, window);
+    return picker(options);
+  };
+  session.start([]);
+  await tick();
+  v.write('first');
+  v.recorder.state = 'inactive';
+  const finishing = session.finish({ gesture: true });
+  await tick();
+  assert.equal(v.closed, 0);
+  v.write('last');
+  v.recorder.dispatchEvent(new Event('stop'));
+  await finishing;
+  assert.equal(Buffer.from(v.saved).toString(), 'firstlast');
+  assert.equal(v.closed, 1);
+});
+
+test('самопроизвольная остановка рекордера оставляет файл для скачивания', async (t) => {
+  const v = setup(t);
+  session.start([]);
+  await tick();
+  v.write('video');
+  v.recorder.stop();
+  await tick();
+  assert.equal(snapshot().phase, 'idle');
+  assert.ok(snapshot().pendingName);
+  assert.equal(v.stopped, 1);
+});
+
+test('в узком окне приложения доступна запись через API хоста', async (t) => {
+  setup(t);
+  const { supportsLessonRecording } = await import('../src/ui/Bottom/supportsLessonRecording.ts');
+  assert.equal(supportsLessonRecording(true, false), false);
+  assert.equal(supportsLessonRecording(true, true), true);
+  navigator.mediaDevices = {};
+  window.sovliumDesktop = { recording: {} };
+  assert.equal(supportsLessonRecording(true, false), true);
+  assert.equal(supportsLessonRecording(false, true), false);
+});

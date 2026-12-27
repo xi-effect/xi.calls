@@ -7,6 +7,7 @@ import {
   useCallBackNavigation,
   useCannotUseDevice,
 } from '@xipkg/calls-hooks';
+import { useToggleScreenShare } from '@xipkg/calls-ui';
 import { useChat } from '@xipkg/calls-chat';
 import { useRaisedHands } from '@xipkg/calls-risehand';
 import { useCallStore, useFocusModeStore } from '@xipkg/calls-store';
@@ -41,7 +42,7 @@ export function CallCommandsProvider({ children }: { children?: React.ReactNode 
 
   const toggleMicrophone = media.microphone.toggle;
   const toggleCamera = media.camera.toggle;
-  const toggleScreenShare = media.screen.toggle;
+  const toggleScreenShare = useToggleScreenShare();
   const toggleLayout = useCallback(() => {
     updateCall('carouselType', carouselType === 'grid' ? preferredFocusLayout : 'grid');
   }, [carouselType, preferredFocusLayout, updateCall]);

@@ -98,7 +98,7 @@ export function createReconnect({
   // Не запускаем вход заново из-за ошибок устройства или публикации трека.
   function onError(error: Error) {
     if (
-      /room connection has timed out|could not establish signal connection: .*timed out/i.test(
+      /room connection has timed out|could not establish signal connection: .*timed out|^(?:could not establish pc connection|negotiation timed out)$/i.test(
         error.message,
       )
     ) {

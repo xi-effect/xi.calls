@@ -4,17 +4,18 @@ import { useTrackToggle } from '@livekit/components-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@xipkg/tooltip';
 import { useCallCommands, useCallShortcutLabel } from '@xipkg/calls-hooks';
 import { useTranslation } from 'react-i18next';
+import { useToggleScreenShare } from './useScreenShareNotice';
 import { TrackToggle } from '../shared';
 
 export const ScreenShareButton = ({ className }: { className?: string }) => {
   const { t } = useTranslation('calls');
   const browserSupportsScreenSharing = supportsScreenSharing();
 
-  const { toggle, enabled } = useTrackToggle({
+  const { enabled } = useTrackToggle({
     source: Track.Source.ScreenShare,
-    captureOptions: { audio: true, selfBrowserSurface: 'include' },
   });
 
+  const toggleShare = useToggleScreenShare();
   const sharedCommands = useCallCommands();
   const shortcut = useCallShortcutLabel('screenShare.toggle');
 
@@ -29,11 +30,7 @@ export const ScreenShareButton = ({ className }: { className?: string }) => {
                 source={Track.Source.ScreenShare}
                 screenShareEnabled={enabled}
                 onChange={() => {
-                  if (sharedCommands) void sharedCommands.toggleScreenShare();
-                  else
-                    void toggle(!enabled).catch((error) =>
-                      console.warn('LiveKit: screen share failed', error),
-                    );
+                  void (sharedCommands ? sharedCommands.toggleScreenShare() : toggleShare());
                 }}
               />
             </div>

@@ -344,7 +344,7 @@ function isUserCancel(error: unknown): boolean {
 function getSavePicker(): SaveFilePicker | null {
   if (typeof window === 'undefined') return null;
   const picker = (window as Window & { showSaveFilePicker?: SaveFilePicker }).showSaveFilePicker;
-  return typeof picker === 'function' ? picker : null;
+  return typeof picker === 'function' ? picker.bind(window) : null;
 }
 
 function requestSaveHandle(suggestedName: string): Promise<SaveChoice> {
@@ -470,6 +470,7 @@ class LessonRecordingSession {
   private mixer: RecordingMixer | null = null;
   private sink: RecordingSink | null = null;
   private recorder: MediaRecorder | null = null;
+  private stopped: Promise<void> | null = null;
   private video: MediaStream | null = null;
   private detachEnded: (() => void) | null = null;
   private downloadName = '';
@@ -632,6 +633,7 @@ class LessonRecordingSession {
       });
       this.ensureCurrent(run);
 
+      mixer.sync(this.latestSources);
       const tracks = [video];
       if (mixer.isRunning) tracks.push(mixer.audioTrack);
       recorder = new MediaRecorder(
@@ -661,7 +663,17 @@ class LessonRecordingSession {
       };
       video.addEventListener('ended', onEnded);
 
+      const stopped = new Promise<void>((resolve) => {
+        recorder?.addEventListener('stop', () => resolve(), { once: true });
+      });
       recorder.start(1000);
+      this.stopped = stopped;
+      void stopped.then(() => {
+        if (this.recorder === recorder && this.phase === 'recording') {
+          toast.error(text('bottomBar.recordingInterrupted'));
+          void this.finish({ gesture: false });
+        }
+      });
       this.mixer = mixer;
       this.sink = sink;
       this.recorder = recorder;
@@ -721,16 +733,14 @@ class LessonRecordingSession {
     const downloadName = this.downloadName;
     this.detachEnded?.();
     this.detachEnded = null;
-    if (recorder && recorder.state !== 'inactive') {
-      await new Promise<void>((resolve) => {
-        recorder.addEventListener('stop', () => resolve(), { once: true });
-        try {
-          recorder.stop();
-        } catch {
-          resolve();
-        }
-      });
+    // inactive может наступить до последнего dataavailable и события stop.
+    try {
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+      await this.stopped;
+    } catch {
+      toast.error(text('bottomBar.recordingInterrupted'));
     }
+    this.stopped = null;
     await sink?.close();
     this.video?.getTracks().forEach((track) => track.stop());
     this.video = null;

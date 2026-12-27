@@ -198,3 +198,22 @@ test('не возвращается после выхода, отказа сер
   await advance(2000);
   assert.equal(state.attempts, 0);
 });
+
+for (const message of ['negotiation timed out', 'could not establish pc connection']) {
+  test(
+    message + ' повторяет вход только для отключённой комнаты и объединяет сигналы',
+    async (t) => {
+      const { state, retry, advance } = setup(t, async () => {});
+      state.disconnected = false;
+      retry.onError(new Error(message));
+      state.disconnected = true;
+      await advance(2000);
+      assert.equal(state.attempts, 0);
+      retry.onError(new Error(message));
+      retry.onError(new Error(message));
+      await advance(2000);
+      assert.equal(state.attempts, 1);
+      retry.reset();
+    },
+  );
+}

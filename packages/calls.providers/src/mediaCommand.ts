@@ -1,5 +1,28 @@
-import { Track, type Room } from 'livekit-client';
+import { Track, type LocalTrack, type Room } from 'livekit-client';
 import type { createReconnectMedia } from './reconnect';
+
+class ScreenShareInterrupted extends Error {}
+
+// У getDisplayMedia нет общего кода для закрытия диалога. Не считаем
+// произвольный AbortError или NotAllowedError отменой.
+export function screenShareFailure(error: unknown) {
+  if (error instanceof ScreenShareInterrupted) return 'interrupted';
+  const name = error instanceof Error ? error.name : '';
+  const message = (error instanceof Error ? error.message : String(error ?? '')).trim();
+  const denied = name === 'NotAllowedError' || /^NotAllowedError:/i.test(message);
+  const detail = message.replace(/^(NotAllowedError|AbortError):\s*/i, '');
+  if (denied || name === 'AbortError' || /^AbortError:/i.test(message)) {
+    if (
+      /^(?:permission dismissed|screen share was cancell?ed|user cancell?ed(?: the request)?|request cancell?ed by user)\.?$/i.test(
+        detail,
+      )
+    )
+      return 'cancelled';
+    if (denied && /^permission denied by user\.?$/i.test(detail)) return 'declined';
+  }
+  if (denied || name === 'SecurityError') return 'blocked';
+  return 'failed';
+}
 
 export async function runMediaCommand(
   toggle: () => Promise<boolean | void>,
@@ -191,6 +214,7 @@ export function createMediaToggle(
     beginHold,
     endHold,
     isStarting,
+    isEnabled: enabled,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -212,6 +236,14 @@ export function createRoomMedia(
   const connected = () => active() && room.state === 'connected';
   const reconnecting = () =>
     active() && (room.state === 'reconnecting' || room.state === 'signalReconnecting');
+  let restore: { audio: boolean; video: boolean } | undefined;
+  function remember(input: 'audio' | 'video', value: boolean) {
+    // Начатая до разрыва публикация может завершиться уже после interrupt.
+    // Обновляем план только по командам, а не по запоздалым событиям SDK.
+    if (restore) restore[input] = value;
+    memory.command(input, value);
+  }
+
   function source(
     operation: string,
     enabled: () => boolean,
@@ -227,9 +259,24 @@ export function createRoomMedia(
             await set(next);
             return enabled();
           },
-          (error) => report(error, operation),
+          (error) => {
+            // Закрытие запроса доступа оставляет устройство выключенным.
+            if (
+              input &&
+              next &&
+              (error.name === 'NotAllowedError' || /^NotAllowedError:/i.test(error.message)) &&
+              /^(?:NotAllowedError:\s*)?Permission dismissed\.?$/i.test(error.message.trim())
+            )
+              return;
+            if (operation === 'screen_share' && next) {
+              const reason = screenShareFailure(error);
+              if (reason === 'cancelled' || reason === 'declined' || reason === 'interrupted')
+                return;
+            }
+            report(error, operation);
+          },
         ),
-      input ? (value) => memory.command(input, value) : undefined,
+      input ? (value) => remember(input, value) : undefined,
       input ? reconnecting : undefined,
       input ? () => memory.isMuted(input) : undefined,
     );
@@ -246,16 +293,93 @@ export function createRoomMedia(
     (next) => local.setCameraEnabled(next),
     'video',
   );
+  // Выбор окна может пережить переподключение. Разделяем запрос доступа
+  // и публикацию, чтобы старое разрешение не запускало показ в новой сессии.
+  let screenSession = 0;
+  let cancelCapture: (() => void) | undefined;
+  async function startScreen() {
+    const session = ++screenSession;
+    let tracks: LocalTrack[] = [];
+    let cancelled = false;
+    const published = new Set<LocalTrack>();
+    const cleanup = () => {
+      cancelled = true;
+      for (const track of tracks) track.stop();
+      tracks = [];
+      for (const track of published) {
+        void local
+          .unpublishTrack(track, false)
+          .catch((error) => console.warn('LiveKit: screen cleanup failed', error));
+      }
+      published.clear();
+    };
+    cancelCapture = cleanup;
+    const check = () => {
+      if (cancelled || !connected()) throw new ScreenShareInterrupted();
+    };
+    try {
+      tracks = await local.createScreenTracks({ audio: true, selfBrowserSurface: 'include' });
+      check();
+      await Promise.all(
+        tracks.map(async (track) => {
+          check();
+          await local.publishTrack(track);
+          published.add(track);
+          if (cancelled) cleanup();
+          check();
+        }),
+      );
+      check();
+    } catch (error) {
+      const interrupted = cancelled || !connected();
+      cleanup();
+      // После выхода или нового запуска старый диалог уже не относится к текущему показу.
+      if (session !== screenSession) return;
+      if (
+        interrupted &&
+        error instanceof Error &&
+        /negotiation timed out|PC manager is closed|publication of local track timed out/i.test(
+          error.message,
+        )
+      ) {
+        throw new ScreenShareInterrupted(error.message);
+      }
+      throw error;
+    } finally {
+      if (cancelCapture === cleanup) cancelCapture = undefined;
+    }
+  }
+
   const screen = source(
     'screen_share',
     () => local.isScreenShareEnabled,
-    (next) => local.setScreenShareEnabled(next, { audio: true, selfBrowserSurface: 'include' }),
+    async (next) => {
+      if (!next) await local.setScreenShareEnabled(false);
+      else if (!local.isScreenShareEnabled) await startScreen();
+    },
   );
-  let beforeDrop: { audio: boolean; video: boolean } | undefined;
+  function interruptScreen(reset = false) {
+    // Запуск может ещё ждать завершения остановки, когда захват не начат.
+    if (!reset && !screen.isStarting() && !cancelCapture) return;
+    cancelCapture?.();
+    cancelCapture = undefined;
+    screen.reset();
+  }
   return {
     microphone,
     camera,
-    screen,
+    screen: {
+      ...screen,
+      toggle(next = !screen.isEnabled()) {
+        if (next && reconnecting())
+          return Promise.resolve({ ok: false, error: new ScreenShareInterrupted() } as const);
+        if (!next) {
+          screenSession++;
+          interruptScreen();
+        }
+        return screen.toggle(next);
+      },
+    },
     // В протоколе горячих клавиш v1 явный boolean передаёт Push-to-Talk.
     shortcutMicrophone(pressed?: boolean) {
       if (pressed === undefined) return microphone.toggle();
@@ -276,15 +400,16 @@ export function createRoomMedia(
       camera.start(saved.video ?? video);
     },
     interrupt() {
+      interruptScreen();
       microphone.endHold();
-      beforeDrop ??= { audio: local.isMicrophoneEnabled, video: local.isCameraEnabled };
+      restore ??= { audio: local.isMicrophoneEnabled, video: local.isCameraEnabled };
     },
     resume() {
       // SDK сам вызывает republishAllTracks. Возвращаем только потерянные
       // публикации, не снимаем mute с существующей дорожки.
       const saved = memory.getSnapshot();
-      const previous = beforeDrop;
-      beforeDrop = undefined;
+      const previous = restore;
+      restore = undefined;
       microphone.reconcile(
         Boolean(previous?.audio),
         saved.audio === false,
@@ -297,16 +422,18 @@ export function createRoomMedia(
       );
     },
     disconnect() {
-      beforeDrop = undefined;
+      restore = undefined;
       microphone.disconnect();
       camera.disconnect();
-      screen.reset();
+      screenSession++;
+      interruptScreen(true);
     },
     reset() {
-      beforeDrop = undefined;
+      restore = undefined;
       microphone.reset();
       camera.reset();
-      screen.reset();
+      screenSession++;
+      interruptScreen(true);
     },
   };
 }

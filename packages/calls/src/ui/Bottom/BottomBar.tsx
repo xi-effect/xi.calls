@@ -285,6 +285,7 @@ export const BottomBar = ({ saveUserChoices = true }: ControlBarProps) => {
           <div className={cn(mobileControlClass, 'min-w-0 flex-1')}>
             <RaiseHandButton className="h-10 w-10" />
           </div>
+          <LessonRecordButton className="shrink-0" />
           <div className="min-w-0 flex-1">
             <MobileCommandSheet
               open={commandsOpen}

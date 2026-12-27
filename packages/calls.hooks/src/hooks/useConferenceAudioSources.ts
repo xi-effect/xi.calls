@@ -82,6 +82,7 @@ export function useConferenceAudioSources(): ConferenceAudioSnapshotT {
   useEffect(() => {
     const bump = () => setVersion((current) => current + 1);
     const events = [
+      RoomEvent.ConnectionStateChanged,
       RoomEvent.Connected,
       RoomEvent.Disconnected,
       RoomEvent.Reconnected,
@@ -110,11 +111,13 @@ export function useConferenceAudioSources(): ConferenceAudioSnapshotT {
       for (const track of listened) {
         if (next.has(track)) continue;
         track.off(TrackEvent.TrackProcessorUpdate, bump);
+        track.off(TrackEvent.Restarted, bump);
         listened.delete(track);
       }
       for (const track of next) {
         if (listened.has(track)) continue;
         track.on(TrackEvent.TrackProcessorUpdate, bump);
+        track.on(TrackEvent.Restarted, bump);
         listened.add(track);
       }
     };
@@ -128,7 +131,10 @@ export function useConferenceAudioSources(): ConferenceAudioSnapshotT {
     for (const event of events) room.on(event, onRoom);
     return () => {
       for (const event of events) room.off(event, onRoom);
-      for (const track of listened) track.off(TrackEvent.TrackProcessorUpdate, bump);
+      for (const track of listened) {
+        track.off(TrackEvent.TrackProcessorUpdate, bump);
+        track.off(TrackEvent.Restarted, bump);
+      }
       listened.clear();
     };
   }, [room]);

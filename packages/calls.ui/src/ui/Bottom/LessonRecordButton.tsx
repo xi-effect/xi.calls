@@ -6,20 +6,10 @@ import { cn } from '@xipkg/utils';
 import { useLessonRecordingControlsStore } from '@xipkg/calls-store';
 import { useConferenceAudioSources } from '@xipkg/calls-hooks';
 import { useCalls } from '@xipkg/calls-providers';
+import { supportsLessonRecording } from './supportsLessonRecording';
 import { useBuiltinLessonRecording } from './builtinLessonRecording';
 
 const HOVER_DELAY_MS = 800;
-
-function isDesktopRecordingBrowser(): boolean {
-  if (typeof window === 'undefined') return false;
-  const desktop = window.matchMedia(
-    '(min-width: 960px) and (hover: hover) and (pointer: fine)',
-  ).matches;
-  const canCapture =
-    typeof MediaRecorder !== 'undefined' &&
-    typeof navigator.mediaDevices?.getDisplayMedia === 'function';
-  return desktop && canCapture;
-}
 
 function formatClock(totalSeconds: number): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
@@ -57,11 +47,11 @@ export function LessonRecordButton({ className }: { className?: string }) {
 
   useEffect(() => {
     const query = window.matchMedia('(min-width: 960px) and (hover: hover) and (pointer: fine)');
-    const update = () => setSupported(isDesktopRecordingBrowser());
+    const update = () => setSupported(supportsLessonRecording(hosted, query.matches));
     update();
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
-  }, []);
+  }, [hosted]);
 
   useEffect(() => {
     if (!hovering || !recording) {
@@ -78,8 +68,8 @@ export function LessonRecordButton({ className }: { className?: string }) {
     return () => window.clearInterval(id);
   }, [panelOpen, startedAt]);
 
-  const visible = hosted ? hostVisible : Boolean(isTutor && conference.connected);
-  if (!visible || !supported) return null;
+  const visible = hosted ? hostVisible : Boolean(isTutor && (conference.connected || recording));
+  if (!visible || (!supported && !recording)) return null;
 
   const elapsed = startedAt == null ? 0 : Math.max(0, Math.round((now - startedAt) / 1000));
   const button = (

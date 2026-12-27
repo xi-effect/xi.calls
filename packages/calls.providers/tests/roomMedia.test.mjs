@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRoomMedia } from '../src/mediaCommand.ts';
+import { createRoomMedia, screenShareFailure } from '../src/mediaCommand.ts';
 import { EventEmitter } from 'node:events';
 import { ParticipantEvent, Room, Track } from 'livekit-client';
 import { createReconnectMedia, watchLocalMedia } from '../src/reconnect.ts';
@@ -22,6 +22,17 @@ function setup(t) {
       local['is' + kind + 'Enabled'] = enabled;
     };
   }
+  local.createScreenTracks = async () => {
+    calls.push(['ScreenShare', true]);
+    return [{ stop() {} }];
+  };
+  local.publishTrack = async () => {
+    await room.publish?.();
+    local.isScreenShareEnabled = true;
+  };
+  local.unpublishTrack = async () => {
+    local.isScreenShareEnabled = false;
+  };
   const memory = createReconnectMedia();
   const media = createRoomMedia(
     room,
@@ -262,6 +273,47 @@ for (const [kind, input, command, source] of [
   ['Camera', 'video', 'camera', Track.Source.Camera],
 ]) {
   const live = 'is' + kind + 'Enabled';
+  for (const outcome of ['missing', 'muted', 'cancelled']) {
+    test(kind + ': публикация завершилась во время переподключения — ' + outcome, async (t) => {
+      const { room, media, local, calls, memory } = setup(t);
+      media.start(false, false);
+      const gate = Promise.withResolvers();
+      room.publish = () => gate.promise;
+      const started = media[command].toggle(true);
+      room.state = 'signalReconnecting';
+      media.interrupt();
+      gate.resolve();
+      await started;
+      assert.equal(memory.getSnapshot()[input], true);
+      local[live] = false;
+      room.state = 'reconnecting';
+      media.interrupt();
+      if (outcome === 'cancelled') await media[command].toggle(false);
+      if (outcome === 'muted') {
+        local.getTrackPublication = (key) => (key === source ? { isMuted: true } : undefined);
+      }
+      room.state = 'connected';
+      media.resume();
+      await flush();
+      media.resume();
+      await flush();
+      assert.equal(local[live], outcome === 'missing');
+      assert.equal(calls.filter(([, on]) => on).length, outcome === 'missing' ? 2 : 1);
+    });
+  }
+
+  test(kind + ': давний успех не возвращает трек, отсутствовавший до разрыва', async (t) => {
+    const { room, media, local, calls } = setup(t);
+    await media[command].toggle(true);
+    local[live] = false;
+    room.state = 'reconnecting';
+    media.interrupt();
+    room.state = 'connected';
+    media.resume();
+    await flush();
+    assert.deepEqual(calls, [[kind, true]]);
+  });
+
   test(kind + ': повторное нажатие отменяет запуск, включая задержку после таймаута', async (t) => {
     const { media, room, calls, local } = setup(t);
     const button = media[command];
@@ -452,3 +504,178 @@ test('LiveKit LocalParticipant повторно глушит вернувшие�
   }
   assert.deepEqual(errors, []);
 });
+
+for (const [error, expected, reported] of [
+  [new Error('NotAllowedError: Screen share was cancelled'), 'cancelled', false],
+  [new DOMException('Permission dismissed', 'NotAllowedError'), 'cancelled', false],
+  [new DOMException('User cancelled', 'AbortError'), 'cancelled', false],
+  [new Error('NotAllowedError: Permission denied by user'), 'declined', false],
+  [new DOMException('Permission denied by user', 'NotAllowedError'), 'declined', false],
+  [new DOMException('Permission denied by system', 'NotAllowedError'), 'blocked', true],
+  [new DOMException('Permission denied', 'NotAllowedError'), 'blocked', true],
+  [new DOMException('Permissions policy violation', 'SecurityError'), 'blocked', true],
+  [new DOMException('Capture failed', 'AbortError'), 'failed', true],
+  [new Error('publication of local track timed out, no response from server'), 'failed', true],
+]) {
+  test('демонстрация экрана: ' + error.toString(), async (t) => {
+    const { media, room, calls, errors } = setup(t);
+    room.publish = async () => {
+      throw error;
+    };
+    const result = await media.screen.toggle();
+    assert.equal(result.ok, false);
+    assert.equal(result.error, error);
+    assert.equal(screenShareFailure(error), expected);
+    assert.deepEqual(errors, reported ? [['screen_share', error]] : []);
+    t.mock.timers.tick(10000);
+    media.resume();
+    assert.deepEqual(calls, [['ScreenShare', true]]);
+    room.publish = undefined;
+    assert.equal(await media.screen.toggle(), true);
+  });
+}
+
+test('отказ при остановке экрана и запрет камеры не считаются отменой выбора', async (t) => {
+  const { media, room, local, errors } = setup(t);
+  const error = new Error('NotAllowedError: Permission denied by user');
+  local.isScreenShareEnabled = true;
+  local.setScreenShareEnabled = async () => {
+    throw error;
+  };
+  room.publish = async () => {
+    throw error;
+  };
+  await media.screen.toggle();
+  await media.camera.toggle(true);
+  assert.deepEqual(errors, [
+    ['screen_share', error],
+    ['camera', error],
+  ]);
+});
+
+test('закрытие запроса микрофона не скрывает системный запрет или отказ камеры', async (t) => {
+  const { room, media, errors } = setup(t);
+  const dismissed = new DOMException('Permission dismissed', 'NotAllowedError');
+  room.publish = async () => {
+    throw dismissed;
+  };
+  assert.equal((await media.microphone.toggle()).error, dismissed);
+  assert.deepEqual(errors, []);
+  const blocked = new DOMException('Permission denied by system', 'NotAllowedError');
+  room.publish = async () => {
+    throw blocked;
+  };
+  await media.microphone.toggle();
+  const busy = new DOMException('Could not start video source', 'NotReadableError');
+  room.publish = async () => {
+    throw busy;
+  };
+  await media.camera.toggle();
+  assert.deepEqual(errors, [
+    ['microphone', blocked],
+    ['camera', busy],
+  ]);
+});
+
+for (const state of ['signalReconnecting', 'reconnecting']) {
+  test(state + ': окно выбрано уже после восстановления связи', async (t) => {
+    const { room, local, media, errors } = setup(t);
+    const picker = Promise.withResolvers();
+    const tracks = [{ stop: t.mock.fn() }, { stop: t.mock.fn() }];
+    local.createScreenTracks = t.mock.fn(() => picker.promise);
+    local.publishTrack = t.mock.fn();
+    const pending = media.screen.toggle();
+    assert.equal(media.screen.toggle(), pending);
+    room.state = state;
+    media.interrupt();
+    assert.equal(screenShareFailure((await media.screen.toggle()).error), 'interrupted');
+    room.state = 'connected';
+    media.resume();
+    picker.resolve(tracks);
+    assert.equal(screenShareFailure((await pending).error), 'interrupted');
+    for (const track of tracks) assert.equal(track.stop.mock.callCount(), 1);
+    assert.equal(local.publishTrack.mock.callCount(), 0);
+    assert.equal(local.createScreenTracks.mock.callCount(), 1);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('обрыв во время публикации останавливает экран и звук, поздний таймаут не запускает повтор', async (t) => {
+  const { room, local, media, errors } = setup(t);
+  const audio = Promise.withResolvers();
+  const video = { stop: t.mock.fn() };
+  const sound = { stop: t.mock.fn() };
+  local.createScreenTracks = t.mock.fn(async () => [video, sound]);
+  local.publishTrack = async (track) => (track === sound ? audio.promise : undefined);
+  local.unpublishTrack = t.mock.fn(async () => {});
+  const pending = media.screen.toggle();
+  await flush();
+  room.state = 'signalReconnecting';
+  media.interrupt();
+  assert.equal(video.stop.mock.callCount(), 1);
+  assert.equal(sound.stop.mock.callCount(), 1);
+  room.state = 'connected';
+  media.resume();
+  audio.reject(new Error('negotiation timed out'));
+  assert.equal(screenShareFailure((await pending).error), 'interrupted');
+  assert.deepEqual(
+    local.unpublishTrack.mock.calls.map((c) => c.arguments[0]),
+    [video],
+  );
+  assert.equal(local.createScreenTracks.mock.callCount(), 1);
+  assert.deepEqual(errors, []);
+});
+
+test('поздняя публикация после выхода снимается отдельно от новой демонстрации', async (t) => {
+  const { room, local, media } = setup(t);
+  const pending = Promise.withResolvers();
+  const old = { stop: t.mock.fn() };
+  const fresh = { stop: t.mock.fn() };
+  local.createScreenTracks = async () => [old];
+  local.publishTrack = async (track) => {
+    if (track === old) await pending.promise;
+    else local.isScreenShareEnabled = true;
+  };
+  local.unpublishTrack = t.mock.fn(async () => {});
+  const first = media.screen.toggle();
+  await flush();
+  room.state = 'disconnected';
+  media.disconnect();
+  room.state = 'connected';
+  local.createScreenTracks = async () => [fresh];
+  assert.equal(await media.screen.toggle(), true);
+  pending.resolve();
+  await first;
+  assert.equal(old.stop.mock.callCount(), 1);
+  assert.equal(fresh.stop.mock.callCount(), 0);
+  assert.equal(local.unpublishTrack.mock.callCount(), 1);
+  assert.equal(local.unpublishTrack.mock.calls[0].arguments[0], old);
+  room.state = 'reconnecting';
+  media.interrupt();
+  assert.equal(fresh.stop.mock.callCount(), 0);
+  assert.equal(await media.screen.toggle(), false);
+});
+
+for (const state of ['signalReconnecting', 'reconnecting']) {
+  test(state + ': запуск в очереди за остановкой не переживает обрыв связи', async (t) => {
+    const { room, local, media, calls } = setup(t);
+    const stop = Promise.withResolvers();
+    local.isScreenShareEnabled = true;
+    local.setScreenShareEnabled = async (enabled) => {
+      assert.equal(enabled, false);
+      local.isScreenShareEnabled = false;
+      await stop.promise;
+    };
+    const stopping = media.screen.toggle();
+    const queued = media.screen.toggle();
+    room.state = state;
+    media.interrupt();
+    room.state = 'connected';
+    media.resume();
+    stop.resolve();
+    await Promise.all([stopping, queued]);
+    assert.deepEqual(calls, []);
+    assert.equal(await media.screen.toggle(), true);
+    assert.deepEqual(calls, [['ScreenShare', true]]);
+  });
+}

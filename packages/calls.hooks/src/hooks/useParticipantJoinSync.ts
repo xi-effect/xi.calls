@@ -1,5 +1,5 @@
 import { useEffect, useCallback } from 'react';
-import { RoomEvent, RemoteParticipant } from 'livekit-client';
+import { syncBoardOnJoin, requestBoardOnConnect } from './boardSyncTimers';
 import {
   isSharedMaterialPath,
   navigateToSharedMaterial,
@@ -156,87 +156,18 @@ export const useParticipantJoinSync = () => {
       return;
     }
 
-    const handleParticipantConnected = (participant: RemoteParticipant) => {
-      // Пропускаем локального участника
-      if (participant.identity === room.localParticipant?.identity) {
-        return;
-      }
+    if (mode !== 'compact' || !activeBoardId) return;
 
-      // Если репетитор в compact mode на доске, отправляем состояние новому участнику
-      if (mode === 'compact' && activeBoardId) {
-        // Небольшая задержка, чтобы убедиться, что участник полностью подключен
-        setTimeout(() => {
-          const responsePayload: StateResponsePayload = {
-            mode: 'compact',
-            boardId: activeBoardId,
-            classroom: activeClassroom,
-            contentKind: activeMaterialKind ?? 'board',
-          };
-
-          sendMessageToParticipant(
-            participant.identity,
-            STATE_RESPONSE_MESSAGE_TYPE,
-            responsePayload,
-          );
-        }, 1500);
-      }
-    };
-
-    room.on(RoomEvent.ParticipantConnected, handleParticipantConnected);
-
-    // Функция для отправки состояния всем подключенным участникам
-    const sendStateToAllParticipants = () => {
-      if (room.state !== 'connected' || mode !== 'compact' || !activeBoardId) {
-        return;
-      }
-
-      const existingParticipants = Array.from(room.remoteParticipants.values());
-
-      existingParticipants.forEach((participant) => {
-        if (participant.identity !== room.localParticipant?.identity) {
-          const responsePayload: StateResponsePayload = {
-            mode: 'compact',
-            boardId: activeBoardId,
-            classroom: activeClassroom,
-            contentKind: activeMaterialKind ?? 'board',
-          };
-
-          sendMessageToParticipant(
-            participant.identity,
-            STATE_RESPONSE_MESSAGE_TYPE,
-            responsePayload,
-          );
-        }
-      });
-    };
-
-    // Проверяем уже подключенных участников при монтировании хука
-    if (room.state === 'connected') {
-      const existingParticipants = Array.from(room.remoteParticipants.values());
-      existingParticipants.forEach((participant) => {
-        if (participant.identity !== room.localParticipant?.identity) {
-          handleParticipantConnected(participant);
-        }
-      });
-    }
-
-    // Также отправляем состояние при изменении mode или activeBoardId
-    // (на случай, если репетитор переключился на доску после подключения студентов)
-    if (room.state === 'connected' && mode === 'compact' && activeBoardId) {
-      // Небольшая задержка для стабильности
-      const timeoutId = setTimeout(() => {
-        sendStateToAllParticipants();
-      }, 500);
-
-      return () => {
-        room.off(RoomEvent.ParticipantConnected, handleParticipantConnected);
-        clearTimeout(timeoutId);
+    return syncBoardOnJoin(room, (participant) => {
+      const responsePayload: StateResponsePayload = {
+        mode: 'compact',
+        boardId: activeBoardId,
+        classroom: activeClassroom,
+        contentKind: activeMaterialKind ?? 'board',
       };
-    }
 
-    return () => {
-      room.off(RoomEvent.ParticipantConnected, handleParticipantConnected);
-    };
+      sendMessageToParticipant(participant.identity, STATE_RESPONSE_MESSAGE_TYPE, responsePayload);
+    });
   }, [
     room,
     isTutor,
@@ -307,30 +238,6 @@ export const useParticipantJoinSync = () => {
       }
     };
 
-    // Если комната уже подключена, запрашиваем сразу
-    if (room.state === 'connected') {
-      const timeoutId = setTimeout(() => {
-        requestState();
-      }, 2000); // Задержка 2 секунды после подключения
-
-      return () => {
-        clearTimeout(timeoutId);
-      };
-    }
-
-    // Подписываемся на событие изменения состояния подключения
-    const handleConnectionStateChanged = (state: string) => {
-      if (state === 'connected') {
-        setTimeout(() => {
-          requestState();
-        }, 2000);
-      }
-    };
-
-    room.on(RoomEvent.ConnectionStateChanged, handleConnectionStateChanged);
-
-    return () => {
-      room.off(RoomEvent.ConnectionStateChanged, handleConnectionStateChanged);
-    };
+    return requestBoardOnConnect(room, requestState);
   }, [room, isTutor, sendMessageToParticipant, mode]);
 };

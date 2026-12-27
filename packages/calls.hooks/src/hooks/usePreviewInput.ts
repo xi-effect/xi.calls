@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { TrackEvent, type LocalAudioTrack, type LocalVideoTrack } from 'livekit-client';
-import { captureFailure, inputConstraint, requestPreview } from './previewCapture';
+import { useUserChoicesStore } from '@xipkg/calls-store';
+import {
+  captureFailure,
+  inputConstraint,
+  requestPreview,
+  retainFallbackId,
+} from './previewCapture';
 
 type InputTrack = LocalAudioTrack | LocalVideoTrack;
 
@@ -11,11 +17,13 @@ export function usePreviewInput<T extends InputTrack>(
 ) {
   const [track, setTrack] = useState<T>();
   const [failure, setFailure] = useState<ReturnType<typeof captureFailure>>();
+  const [fallbackId, setFallbackId] = useState<string>();
   const [attempt, retry] = useState(0);
   const current = useRef<T | undefined>(undefined);
 
   useEffect(() => {
     if (!enabled) {
+      setFallbackId(undefined);
       setTrack(undefined);
       setFailure(undefined);
       return;
@@ -29,15 +37,33 @@ export function usePreviewInput<T extends InputTrack>(
 
   useEffect(() => {
     // Живой трек уже переключён через queuedSetDeviceId до сохранения id.
-    if (!enabled || current.current) return;
+    if (!enabled) return;
+    if (current.current) {
+      setFallbackId((id) => retainFallbackId(id, deviceId));
+      return;
+    }
     setFailure(undefined);
+    setFallbackId(undefined);
+    const constraint = inputConstraint(deviceId);
     return requestPreview(
-      () => create(inputConstraint(deviceId)),
-      (next) => {
+      () => create(constraint),
+      (next, usedDefault) => {
+        const stream = next.mediaStreamTrack;
+        const key = stream.kind === 'audio' ? 'audioDeviceId' : 'videoDeviceId';
+        if (usedDefault && useUserChoicesStore.getState()[key] !== deviceId) {
+          next.stop();
+          return;
+        }
         current.current = next;
         setTrack(next);
+        if (usedDefault && stream.readyState === 'live') {
+          const id = stream.getSettings().deviceId || 'default';
+          setFallbackId(id);
+          useUserChoicesStore.setState({ [key]: id });
+        }
       },
       (reason) => setFailure(captureFailure(reason)),
+      constraint ? () => create(undefined) : undefined,
     );
   }, [enabled, deviceId, create, attempt]);
 
@@ -47,6 +73,7 @@ export function usePreviewInput<T extends InputTrack>(
       if (current.current !== track) return;
       current.current = undefined;
       track.stop();
+      setFallbackId(undefined);
       setTrack(undefined);
       setFailure('missing');
     };
@@ -58,6 +85,7 @@ export function usePreviewInput<T extends InputTrack>(
   }, [track]);
 
   return {
+    usedDefault: enabled && !!track && fallbackId === deviceId,
     track: enabled ? track : undefined,
     failure: enabled ? failure : undefined,
     retry: () => retry((n) => n + 1),

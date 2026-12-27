@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { voiceChunk, voiceCache } from './voiceCache';
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }: ConfigEnv) => {
@@ -17,16 +18,12 @@ export default defineConfig(({ mode }: ConfigEnv) => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024, // 10 MB (по умолчанию 2 MB)
-          runtimeCaching: [
-            // Добавьте правила кеширования для вашего приложения
-          ],
-          navigateFallbackDenylist: [
-            // Добавьте пути, которые не должны использовать fallback
-          ],
+          ...voiceCache,
         },
       }),
     ],
     build: {
+      rollupOptions: { output: { manualChunks: voiceChunk } },
       chunkSizeWarningLimit: 1000,
       minify: mode === 'production',
       outDir: 'build',

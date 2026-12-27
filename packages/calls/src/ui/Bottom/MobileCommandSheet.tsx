@@ -20,7 +20,12 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@xipkg/sheet';
-import { EmojiGlyph, takeLessonRecordingOnLeave, WhiteboardsModal } from '@xipkg/calls-ui';
+import {
+  useToggleScreenShare,
+  EmojiGlyph,
+  takeLessonRecordingOnLeave,
+  WhiteboardsModal,
+} from '@xipkg/calls-ui';
 import { useCallStore } from '@xipkg/calls-store';
 import { useChat } from '@xipkg/calls-chat';
 import { REACTION_OPTIONS, useReactions } from '@xipkg/calls-reactions';
@@ -68,12 +73,12 @@ export const MobileCommandSheet = ({
   const dragStartY = useRef<number | null>(null);
 
   const screenShareSupported = supportsScreenSharing();
-  const { toggle: toggleScreenShare, enabled: screenShareEnabled } = useTrackToggle({
+  const { enabled: screenShareEnabled } = useTrackToggle({
     source: Track.Source.ScreenShare,
-    captureOptions: { audio: true, selfBrowserSurface: 'include' },
   });
 
   const close = () => onOpenChange(false);
+  const toggleShare = useToggleScreenShare();
   const sharedCommands = useCallCommands();
 
   const onHandlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -171,11 +176,7 @@ export const MobileCommandSheet = ({
                 className={rowClassName}
                 onClick={() => {
                   close();
-                  if (sharedCommands) void sharedCommands.toggleScreenShare();
-                  else
-                    void toggleScreenShare(!screenShareEnabled).catch((error) =>
-                      console.warn('LiveKit: screen share failed', error),
-                    );
+                  void (sharedCommands ? sharedCommands.toggleScreenShare() : toggleShare());
                 }}
               >
                 <Screenshare

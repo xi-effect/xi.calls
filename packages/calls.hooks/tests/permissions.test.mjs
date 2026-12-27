@@ -1,7 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { watchDevicePermission, inputBlocked } from '../src/hooks/watchDevicePermission.ts';
-import { inputConstraint, captureFailure, requestPreview } from '../src/hooks/previewCapture.ts';
+import {
+  inputConstraint,
+  captureFailure,
+  requestPreview,
+  retainFallbackId,
+} from '../src/hooks/previewCapture.ts';
 import { queuedSetDeviceId } from '../src/hooks/trackDeviceSwitchQueue.ts';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -168,4 +173,128 @@ test('очередь переключений продолжает работа�
   await assert.rejects(first);
   assert.equal(await second, true);
   assert.deepEqual(order, ['gone', 'usb']);
+});
+
+for (const error of [
+  { name: 'NotFoundError' },
+  { name: 'DevicesNotFoundError' },
+  { name: 'OverconstrainedError', constraint: 'deviceId' },
+  { name: 'OverconstrainedError', constraint: '' },
+]) {
+  test('однократный резервный захват при ' + JSON.stringify(error), async () => {
+    const track = { stop() {} };
+    const results = [];
+    let fallback = 0;
+    requestPreview(
+      async () => {
+        throw error;
+      },
+      (next, used) => results.push([next, used]),
+      (reason) => results.push(reason),
+      async () => {
+        fallback++;
+        return track;
+      },
+    );
+    await tick();
+    assert.equal(fallback, 1);
+    assert.deepEqual(results, [[track, true]]);
+  });
+}
+
+test('нет повторного запроса при отказе в доступе, занятом устройстве или ограничении разрешения', async () => {
+  for (const reason of [
+    { name: 'NotAllowedError', message: 'Permission denied' },
+    { name: 'NotAllowedError', message: 'No device' },
+    { name: 'SecurityError' },
+    { name: 'NotReadableError' },
+    { name: 'OverconstrainedError', constraint: 'width' },
+    { name: 'AbortError' },
+  ]) {
+    const failures = [];
+    let attempts = 0;
+    requestPreview(
+      async () => {
+        throw reason;
+      },
+      () => failures.push('unexpected'),
+      (error) => failures.push(error),
+      async () => {
+        attempts++;
+        throw reason;
+      },
+    );
+    await tick();
+    assert.equal(attempts, 0);
+    assert.deepEqual(failures, [reason]);
+  }
+  assert.equal(captureFailure({ name: 'NotAllowedError', message: 'No device' }), 'missing');
+  assert.equal(
+    captureFailure({ name: 'NotAllowedError', message: 'No CoreAudioCaptureSource device' }),
+    'missing',
+  );
+});
+
+test('отмена перед повтором не открывает другое устройство, поздний резервный трек освобождается', async () => {
+  const results = [];
+  const gate = Promise.withResolvers();
+  let attempts = 0,
+    stopped = 0;
+  const start = () =>
+    requestPreview(
+      async () => {
+        throw { name: 'NotFoundError' };
+      },
+      (x) => results.push(x),
+      (x) => results.push(x),
+      async () => {
+        attempts++;
+        return gate.promise;
+      },
+    );
+  start()();
+  await tick();
+  assert.equal(attempts, 0);
+  const stop = start();
+  await tick();
+  stop();
+  gate.resolve({
+    stop() {
+      stopped++;
+    },
+  });
+  await tick();
+  assert.equal(stopped, 1);
+  assert.equal(attempts, 1);
+  assert.deepEqual(results, []);
+});
+
+test('отказ системного устройства завершает попытку и передаёт последнюю причину', async () => {
+  const failures = [];
+  let attempts = 0;
+  const denied = { name: 'NotAllowedError' };
+  requestPreview(
+    async () => {
+      throw { name: 'NotFoundError' };
+    },
+    () => failures.push('unexpected'),
+    (reason) => failures.push(reason),
+    async () => {
+      attempts++;
+      throw denied;
+    },
+  );
+  await tick();
+  assert.equal(attempts, 1);
+  assert.deepEqual(failures, [denied]);
+});
+
+test('ручной возврат к резервному устройству не возвращает предупреждение', () => {
+  for (const id of ['default', 'mic-real', 'camera-real']) {
+    let fallback = retainFallbackId(id, id);
+    assert.equal(fallback, id);
+    fallback = retainFallbackId(fallback, 'other');
+    assert.equal(fallback, undefined);
+    assert.equal(retainFallbackId(fallback, id), undefined);
+  }
 });

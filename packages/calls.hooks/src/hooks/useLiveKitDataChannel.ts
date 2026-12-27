@@ -1,3 +1,5 @@
+import { useCallStore } from '@xipkg/calls-store';
+import { publishRoomData } from './publishRoomData';
 import { useEffect, useCallback } from 'react';
 import { RoomEvent, RemoteParticipant } from 'livekit-client';
 import { useRoom } from '@xipkg/calls-providers';
@@ -18,107 +20,16 @@ export const useLiveKitDataChannel = (): UseLiveKitDataChannelReturn => {
 
   const sendMessage = useCallback(
     (type: string, payload: unknown) => {
-      if (!room) {
-        console.warn('⚠️ Room is not available for sending data message');
-        return;
-      }
-
-      // Проверяем, что комната подключена
-      if (room.state !== 'connected') {
-        console.warn(
-          '⚠️ Room is not connected, cannot send data message. Current state:',
-          room.state,
-        );
-        return;
-      }
-
-      // Проверяем, что localParticipant существует
-      if (!room.localParticipant) {
-        console.warn('⚠️ Local participant is not available');
-        return;
-      }
-
-      const message: DataMessage = {
-        type,
-        payload,
-        timestamp: Date.now(),
-      };
-
-      try {
-        // Валидируем данные перед отправкой
-        const messageString = JSON.stringify(message);
-        if (messageString.length > 16384) {
-          // LiveKit ограничение на размер сообщения
-          console.error('❌ Data message too large:', messageString.length, 'bytes');
-          return;
-        }
-
-        console.log('📤 Sending data message:', message);
-        room.localParticipant.publishData(new TextEncoder().encode(messageString), {
-          reliable: true,
-        });
-        console.log('✅ Data message sent successfully');
-      } catch (error) {
-        console.error('❌ Failed to send data message:', error);
-        // Не выбрасываем ошибку, чтобы не нарушить соединение
-      }
+      if (useCallStore.getState().connect) void publishRoomData(room, type, payload);
     },
     [room],
   );
 
   const sendMessageToParticipant = useCallback(
     (participantId: string, type: string, payload: unknown) => {
-      if (!room) {
-        console.warn('⚠️ Room is not available for sending data message');
+      if (!participantId || typeof participantId !== 'string' || !useCallStore.getState().connect)
         return;
-      }
-
-      // Проверяем, что комната подключена
-      if (room.state !== 'connected') {
-        console.warn(
-          '⚠️ Room is not connected, cannot send data message. Current state:',
-          room.state,
-        );
-        return;
-      }
-
-      // Проверяем, что localParticipant существует
-      if (!room.localParticipant) {
-        console.warn('⚠️ Local participant is not available');
-        return;
-      }
-
-      // Валидируем participantId
-      if (!participantId || typeof participantId !== 'string') {
-        console.error('❌ Invalid participant ID:', participantId);
-        return;
-      }
-
-      const message: DataMessage = {
-        type,
-        payload,
-        timestamp: Date.now(),
-      };
-
-      try {
-        // Валидируем данные перед отправкой
-        const messageString = JSON.stringify(message);
-        if (messageString.length > 16384) {
-          // LiveKit ограничение на размер сообщения
-          console.error('❌ Data message too large:', messageString.length, 'bytes');
-          return;
-        }
-
-        console.log('📤 Sending data message to participant:', participantId, message);
-        room.localParticipant.publishData(new TextEncoder().encode(messageString), {
-          reliable: true,
-          destinationIdentities: [participantId],
-        });
-        console.log('✅ Data message sent to participant successfully');
-      } catch (error) {
-        console.error('❌ Failed to send data message to participant:', error);
-        // Не выбрасываем ошибку, чтобы не нарушить соединение
-      }
+      void publishRoomData(room, type, payload, participantId);
     },
     [room],
   );

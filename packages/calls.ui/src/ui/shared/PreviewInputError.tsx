@@ -3,15 +3,26 @@ import { usePersistentUserChoices } from '@xipkg/calls-hooks';
 
 type Props = {
   kind: 'camera' | 'microphone';
-  input: { failure: 'missing' | 'busy' | 'access' | 'failed' | undefined; retry: () => void };
+  input: {
+    usedDefault?: boolean;
+    failure: 'missing' | 'busy' | 'access' | 'failed' | undefined;
+    retry: () => void;
+  };
 };
 
 export function PreviewInputError({ kind, input }: Props) {
   const { t } = useTranslation('calls');
   const { userChoices, saveAudioInputDeviceId, saveVideoInputDeviceId } =
     usePersistentUserChoices();
-  if (!input.failure) return null;
   const camera = kind === 'camera';
+  if (!input.failure) {
+    return input.usedDefault ? (
+      <span role="status" className="text-s-base">
+        {camera ? t('preJoin.camera') : t('preJoin.capture.microphone')} —{' '}
+        {t('preJoin.capture.fallback')}
+      </span>
+    ) : null;
+  }
   const id = camera ? userChoices.videoDeviceId : userChoices.audioDeviceId;
   const select = camera ? saveVideoInputDeviceId : saveAudioInputDeviceId;
   return (

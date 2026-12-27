@@ -1,7 +1,12 @@
 import { useCallback, useEffect } from 'react';
 import { RoomEvent, type RemoteParticipant, type Room } from 'livekit-client';
 import { useRoom } from '@xipkg/calls-providers';
-import { useLessonRecordingStore, type LessonRecordingPresenceT } from '@xipkg/calls-store';
+import { publishRoomData } from './publishRoomData';
+import {
+  useCallStore,
+  useLessonRecordingStore,
+  type LessonRecordingPresenceT,
+} from '@xipkg/calls-store';
 import {
   LESSON_RECORDING_DATA_TYPE,
   parseLessonRecordingPayload,
@@ -9,19 +14,8 @@ import {
 } from '../lessonRecording/protocol';
 
 function publishLessonRecording(room: Room, payload: LessonRecordingPayloadT): void {
-  if (room.state !== 'connected') return;
-  const message = {
-    type: LESSON_RECORDING_DATA_TYPE,
-    payload,
-    timestamp: Date.now(),
-  };
-  try {
-    room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(message)), {
-      reliable: true,
-    });
-  } catch {
-    // Индикатор записи не должен рвать звонок.
-  }
+  if (useCallStore.getState().connect)
+    void publishRoomData(room, LESSON_RECORDING_DATA_TYPE, payload);
 }
 
 function resendLocalRecording(room: Room): void {
